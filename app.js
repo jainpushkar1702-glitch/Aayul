@@ -386,20 +386,39 @@
     if (!isAdmin()) return `<h1>Access</h1><p class="note">Admin only.</p>`;
     return `<h1>Access</h1>
     <p class="note">Who can sign in and what they may do. Readers see everything but cannot change anything. Password resets are done here, since there are no email accounts.</p>
+    <div class="bar"><button class="primary" onclick="addUser()">+ Add person</button></div>
     <div id="acc"><p class="note">Loading…</p></div>`;
   };
+  const ROLES = ["doctor", "eir", "accountant", "ca", "analyst", "admin", "reader"];
   async function renderAccess() {
     const { data: rows, error } = await sb.from("profiles").select("id,username,full_name,role").order("username");
     const el = $("#acc"); if (!el) return;
     if (error) { el.innerHTML = `<p class="note">${h(error.message)}</p>`; return; }
-    const ROLES = ["doctor", "eir", "accountant", "ca", "analyst", "admin", "reader"];
     el.innerHTML = `<div class="card"><table><thead><tr><th>Username</th><th>Name</th><th>Role</th><th></th></tr></thead><tbody>
       ${rows.map(r => `<tr><td>${h(r.username)}</td><td>${h(r.full_name)}</td>
         <td>${sel("role_" + r.id, ROLES.map(v => ({ v, l: v })), r.role, `onchange="setRole('${r.id}',this.value)" ${r.id === me.id ? "disabled" : ""}`)}</td>
-        <td class="actions"><button onclick="resetPw('${r.id}','${h(r.username)}')">Set password</button></td></tr>`).join("")}
-    </tbody></table></div>
-    <p class="note">New people are added from the database for now; ask for one and it takes a minute.</p>`;
+        <td class="actions"><button onclick="editUser('${r.id}','${h(r.username)}','${h(r.full_name)}')">Edit</button><button onclick="resetPw('${r.id}','${h(r.username)}')">Set password</button>${r.id === me.id ? "" : `<button class="del" title="Remove this person" onclick="delUser('${r.id}','${h(r.username)}')">&#128465;</button>`}</td></tr>`).join("")}
+    </tbody></table></div>`;
   }
+  window.addUser = () => {
+    modal("Add person", `<div class="grid g2">${lab("Username (letters, digits, dot)", inp("username", "", 'required placeholder="e.g. priya"'))}${lab("Full name", inp("full_name", "", "required"))}${lab("Role", sel("role", ROLES.map(v => ({ v, l: v })), "reader"))}${lab("Starting password (8+ characters)", inp("password", "", 'required minlength="8"'))}</div>
+      <div class="bar"><button class="primary">Add</button><button type="button" onclick="closeModal()">Cancel</button></div>`,
+      (fd) => { sb.rpc("admin_create_user", { new_username: fd.get("username"), new_full_name: fd.get("full_name").trim(), new_role: fd.get("role"), new_password: fd.get("password") })
+        .then(async ({ error }) => { if (error) return alert("Could not add: " + error.message); await save(`Added user ${fd.get("username").trim().toLowerCase()} (${fd.get("role")})`); route(); }); });
+  };
+  window.editUser = (id, username, full_name) => {
+    modal("Edit person", `<div class="grid g2">${lab("Username", inp("username", username, "required"))}${lab("Full name", inp("full_name", full_name, "required"))}</div>
+      <p class="note">Changing the username changes what they type to sign in.</p>
+      <div class="bar"><button class="primary">Save</button><button type="button" onclick="closeModal()">Cancel</button></div>`,
+      (fd) => { sb.rpc("admin_update_user", { target: id, new_username: fd.get("username"), new_full_name: fd.get("full_name").trim() })
+        .then(async ({ error }) => { if (error) return alert("Could not save: " + error.message); if (id === me.id) await loadMe(); await save(`Edited user ${fd.get("username").trim().toLowerCase()}`); route(); }); });
+  };
+  window.delUser = async (id, username) => {
+    if (!confirm(`Remove ${username}? They will no longer be able to sign in. Their past entries stay in the records.`)) return;
+    const { error } = await sb.rpc("admin_delete_user", { target: id });
+    if (error) return alert("Could not remove: " + error.message);
+    await save(`Removed user ${username}`); route();
+  };
   window.setRole = async (id, role) => { const { error } = await sb.from("profiles").update({ role }).eq("id", id); if (error) alert(error.message); else await save(`Role changed for user ${id.slice(0, 8)} to ${role}`); };
   window.resetPw = async (id, username) => {
     const p = prompt(`New password for ${username} (at least 8 characters):`); if (p === null) return;
