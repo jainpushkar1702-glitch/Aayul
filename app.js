@@ -362,7 +362,6 @@
     db.paymentsOut.push(p); x.paidId = p.id; save(`Paid scheduled ₹${inr(x.amount)} to ${x.payee}`); route();
   };
   pages.reports = (q) => `<h1>Reports</h1>
-    <p>Pick a range (leave blank for everything) and download. The Excel file has one sheet per page, in the same column order as the screens.</p>
     <div class="bar"><label>From <input type="date" id="r_from"></label><label>To <input type="date" id="r_to"></label><button class="primary" onclick="exportXlsx()">Download Excel</button><button onclick="backup()">Save backup (.json)</button><label class="file">Open backup<input type="file" accept=".json" onchange="restoreFile(this.files[0])"></label></div>
     <h2>Who did what ${isAdmin() ? '<button onclick="clearLog()">Clear log</button>' : ""}</h2>
     <table><thead><tr><th>When</th><th>Who</th><th>What</th>${isAdmin() ? "<th></th>" : ""}</tr></thead><tbody>${db.audit.slice(0, 200).map((a, i) => `<tr><td>${new Date(a.at).toLocaleString("en-GB")}</td><td>${h(a.who)}</td><td>${h(a.what)}</td>${isAdmin() ? `<td class="actions"><button onclick="editLog(${i})">Edit</button><button class="del" title="Delete this line" onclick="delLog(${i})">&#128465;</button></td>` : ""}</tr>`).join("") || `<tr><td colspan="${isAdmin() ? 4 : 3}" class="note">Nothing yet</td></tr>`}</tbody></table>`;
