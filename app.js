@@ -131,8 +131,7 @@
     </div>
     <table><thead><tr><th>PO no</th><th>PO date</th><th class="n">Order value incl GST</th><th></th><th>Req no</th><th>Status</th><th>Sub-category</th><th>Item</th><th class="n">Qty</th><th>Purpose</th><th>Quotations (vendor · brand · list · disc · net)</th><th>Chosen</th><th class="n">Chosen net</th><th>Received</th></tr></thead>
     <tbody>${groups.map(g => g.map((r, i) => `<tr class="${i === 0 ? "gs" : ""}">${i === 0 ? poCells(g) : ""}${itemCells(r)}</tr>`).join("")).join("")}
-      <tr class="total"><td colspan="2">POs this month</td><td class="n">${inr(poTotal)}</td><td colspan="9">Active items, chosen net</td><td class="n">${inr(sumNet)}</td><td></td></tr></tbody></table>
-    <p class="note">One PO can cover several items; its number, date and order value span all of them.</p>`;
+      <tr class="total"><td colspan="2">POs this month</td><td class="n">${inr(poTotal)}</td><td colspan="9">Active items, chosen net</td><td class="n">${inr(sumNet)}</td><td></td></tr></tbody></table>`;
   };
 
   window.setStatus = (id, s) => { const r = db.requests.find(r => r.id === id); r.status = s; save(`${r.reqNo} set ${s}`); route(); };
