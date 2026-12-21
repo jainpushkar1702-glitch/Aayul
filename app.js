@@ -111,24 +111,28 @@
     const rows = db.requests.filter(r => r.forMonth === month).sort((a, b) => a.reqNo.localeCompare(b.reqNo));
     const active = rows.filter(r => r.status === "Active");
     const sumNet = active.reduce((s, r) => s + net(r, chosen(r)), 0);
-    const firstOf = {}; rows.forEach(r => { if (r.poId && !(r.poId in firstOf)) firstOf[r.poId] = r.reqNo; });   // PO value shown once, on its first item
-    const poTotal = Object.keys(firstOf).reduce((s, id) => s + Number((po(id) || {}).value || 0), 0);
-    return `<h1>Requests · ${mlabel(month)}</h1>
-    <div class="bar">
-      <label>For month ${sel("m", [...new Set([...months, month, ...monthOpts().slice(0, 14).map(o => o.v)])].sort().map(v => ({ v, l: mlabel(v) })), month, 'onchange="go(\'requests\',{m:this.value})"')}</label>
-      <span class="note">${active.length} active items · chosen net ₹${inr(sumNet)}</span>
-      ${canWrite() ? `<button class="primary" onclick="editRequest(null,'${month}')">+ New request</button>` : ""}
-    </div>
-    <table><thead><tr><th></th><th>Req no</th><th>Status</th><th>Sub-category</th><th>Item</th><th class="n">Qty</th><th>Purpose</th><th>Quotations (vendor · brand · list · disc · net)</th><th>Chosen</th><th class="n">Chosen net</th><th>PO no</th><th>PO date</th><th class="n">Order value incl GST</th><th>Received</th></tr></thead>
-    <tbody>${rows.map(r => { const c = chosen(r); const p = po(r.poId); return `<tr>
-      <td class="actions">${canWrite() ? `<button onclick="editRequest(${r.id})">Edit</button>${r.status === "Active" ? `<button onclick="setStatus(${r.id},'Cancelled')">Cancel</button>` : `<button onclick="setStatus(${r.id},'Active')">Reactivate</button>`}` : ""}</td>
+    // group items under their PO: groups keep the order of their first item; items without a PO stand alone
+    const groups = []; const byPo = {};
+    rows.forEach(r => { if (r.poId && byPo[r.poId]) byPo[r.poId].push(r); else { const g = [r]; if (r.poId) byPo[r.poId] = g; groups.push(g); } });
+    const poTotal = groups.reduce((s, g) => s + Number((po(g[0].poId) || {}).value || 0), 0);
+    const w = canWrite();
+    const itemCells = (r) => { const c = chosen(r); return `<td class="actions">${w ? `<button onclick="editRequest(${r.id})">Edit</button>${r.status === "Active" ? `<button onclick="setStatus(${r.id},'Cancelled')">Cancel</button>` : `<button onclick="setStatus(${r.id},'Active')">Reactivate</button>`}` : ""}</td>
       <td>${h(r.reqNo)}</td><td><span class="tag ${r.status.replace(" ", "")}">${r.status}</span></td><td>${h(r.subcat)}</td><td>${h(r.item)}</td><td class="n">${inr(r.qty)}</td>
       <td>${r.purpose ? h(r.purpose) : '<span class="note">missing</span>'}</td>
       <td>${r.quotes.map((x, i) => `<div ${i === r.chosen ? 'style="font-weight:bold"' : ""}>${i + 1}. ${h((vendor(x.vendorId) || {}).name)} · ${h(x.brand)} · ₹${inr(x.list)} · ${Number(x.disc || 0)}% · ₹${inr(net(r, x))}</div>`).join("")}</td>
       <td>${c ? h((vendor(c.vendorId) || {}).name) + '<br><span class="note">' + h(c.brand) + "</span>" : ""}</td>
-      <td class="n">${inr(net(r, c))}</td><td>${p ? h(p.poNo) : ""}</td><td>${p ? dmy(p.date) : ""}</td><td class="n">${p ? (firstOf[p.id] === r.reqNo ? inr(p.value) : `<span class="note">same PO as ${h(firstOf[p.id])}</span>`) : ""}</td><td>${dmy(r.receivedOn)}</td></tr>`; }).join("")}
-      <tr class="total"><td colspan="9">Active items</td><td class="n">${inr(sumNet)}</td><td colspan="2">POs this month, each counted once</td><td class="n">${inr(poTotal)}</td><td></td></tr></tbody></table>
-    <p class="note">One PO can cover several items. Its order value is shown on the first item only, so the column adds up without double counting.</p>`;
+      <td class="n">${inr(net(r, c))}</td><td>${dmy(r.receivedOn)}</td>`; };
+    const poCells = (g) => { const p = po(g[0].poId); const rs = g.length > 1 ? ` rowspan="${g.length}"` : ""; return `<td class="po"${rs}>${p ? h(p.poNo) : ""}</td><td class="po"${rs}>${p ? dmy(p.date) : ""}</td><td class="po n"${rs}>${p ? inr(p.value) : ""}</td>`; };
+    return `<h1>Requests · ${mlabel(month)}</h1>
+    <div class="bar">
+      <label>For month ${sel("m", [...new Set([...months, month, ...monthOpts().slice(0, 14).map(o => o.v)])].sort().map(v => ({ v, l: mlabel(v) })), month, 'onchange="go(\'requests\',{m:this.value})"')}</label>
+      <span class="note">${active.length} active items · chosen net ₹${inr(sumNet)}</span>
+      ${w ? `<button class="primary" onclick="editRequest(null,'${month}')">+ New request</button>` : ""}
+    </div>
+    <table><thead><tr><th>PO no</th><th>PO date</th><th class="n">Order value incl GST</th><th></th><th>Req no</th><th>Status</th><th>Sub-category</th><th>Item</th><th class="n">Qty</th><th>Purpose</th><th>Quotations (vendor · brand · list · disc · net)</th><th>Chosen</th><th class="n">Chosen net</th><th>Received</th></tr></thead>
+    <tbody>${groups.map(g => g.map((r, i) => `<tr class="${i === 0 ? "gs" : ""}">${i === 0 ? poCells(g) : ""}${itemCells(r)}</tr>`).join("")).join("")}
+      <tr class="total"><td colspan="2">POs this month</td><td class="n">${inr(poTotal)}</td><td colspan="9">Active items, chosen net</td><td class="n">${inr(sumNet)}</td><td></td></tr></tbody></table>
+    <p class="note">One PO can cover several items; its number, date and order value span all of them.</p>`;
   };
 
   window.setStatus = (id, s) => { const r = db.requests.find(r => r.id === id); r.status = s; save(`${r.reqNo} set ${s}`); route(); };
@@ -372,7 +376,9 @@
     const monthIn = (ym) => inRange(ym + "-15");
     const wb = XLSX.utils.book_new();
     const seenPo = new Set();
-    const reqs = db.requests.filter(r => monthIn(r.forMonth)).sort((a, b) => a.reqNo.localeCompare(b.reqNo)).map(r => { const c = chosen(r); const p = po(r.poId); const firstPo = p && !seenPo.has(p.id); if (p) seenPo.add(p.id); const o = { "Req no": r.reqNo, Status: r.status, "For month": mlabel(r.forMonth), "Sub-category": r.subcat, "Broad category": cat(r.subcat), Item: r.item, Qty: r.qty, Purpose: r.purpose }; r.quotes.forEach((x, i) => { o[`Vendor ${i + 1}`] = (vendor(x.vendorId) || {}).name || ""; o[`Brand ${i + 1}`] = x.brand; o[`List ${i + 1}`] = x.list; o[`Disc % ${i + 1}`] = x.disc; o[`Net ${i + 1}`] = net(r, x); }); Object.assign(o, { "Chosen vendor": c ? (vendor(c.vendorId) || {}).name : "", "Chosen brand": c ? c.brand : "", "Chosen net": net(r, c), "Why this one": r.why, "PO no": p ? p.poNo : "", "PO date": p ? p.date : "", "Order value incl GST": p ? (firstPo ? p.value : "same PO as above") : "", "Received on": r.receivedOn }); return o; });
+    const sorted = db.requests.filter(r => monthIn(r.forMonth)).sort((a, b) => a.reqNo.localeCompare(b.reqNo));
+    const grouped = []; const gp = {}; sorted.forEach(r => { if (r.poId && gp[r.poId]) gp[r.poId].push(r); else { const g = [r]; if (r.poId) gp[r.poId] = g; grouped.push(g); } });
+    const reqs = grouped.flat().map(r => { const c = chosen(r); const p = po(r.poId); const firstPo = p && !seenPo.has(p.id); if (p) seenPo.add(p.id); const o = { "PO no": p && firstPo ? p.poNo : "", "PO date": p && firstPo ? p.date : "", "Order value incl GST": p && firstPo ? p.value : "", "Req no": r.reqNo, Status: r.status, "For month": mlabel(r.forMonth), "Sub-category": r.subcat, "Broad category": cat(r.subcat), Item: r.item, Qty: r.qty, Purpose: r.purpose }; r.quotes.forEach((x, i) => { o[`Vendor ${i + 1}`] = (vendor(x.vendorId) || {}).name || ""; o[`Brand ${i + 1}`] = x.brand; o[`List ${i + 1}`] = x.list; o[`Disc % ${i + 1}`] = x.disc; o[`Net ${i + 1}`] = net(r, x); }); Object.assign(o, { "Chosen vendor": c ? (vendor(c.vendorId) || {}).name : "", "Chosen brand": c ? c.brand : "", "Chosen net": net(r, c), "Why this one": r.why, "Received on": r.receivedOn }); return o; });
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(reqs), "Requests");
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(db.paymentsIn.filter(p => inRange(p.date)).map(p => ({ Date: p.date, "Received from": p.from, Amount: p.amount, Mode: p.mode, "Bank reference": p.ref, Note: p.note }))), "Funds received");
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(db.paymentsOut.filter(p => inRange(p.date)).map(p => ({ Date: p.date, "Paid to": p.paidTo, Amount: p.amount, Mode: p.mode, "Bank reference": p.ref, Note: p.note, "PO no": (po(p.poId) || {}).poNo || "", "Broad category": p.category }))), "Paid out");
