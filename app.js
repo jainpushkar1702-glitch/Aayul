@@ -137,7 +137,14 @@
       <fieldset><legend>Requested by Aayul</legend><div class="grid">
         ${lab("Status", sel("status", ["Active", "Cancelled", "On hold"].map(v => ({ v, l: v })), r.status))}
         ${lab("For month", sel("forMonth", monthOpts(), r.forMonth))}
-        ${lab("Sub-category", sel("subcat", [{ v: "", l: "pick" }, ...db.subcategories.map(s => ({ v: s.name, l: s.name }))], r.subcat, "required"))})">+ Add quotation</button>
+        ${lab("Sub-category", sel("subcat", [{ v: "", l: "pick" }, ...db.subcategories.map(s => ({ v: s.name, l: s.name }))], r.subcat, "required"))}
+        ${lab("Qty", inp("qty", r.qty, 'type="number" step="any" required'))}
+        ${lab("Item", inp("item", r.item, 'required placeholder="Name, pack size, grade"'), "w2")}
+        ${lab("Purpose", inp("purpose", r.purpose, 'placeholder="What experiment or step this is for"'), "w2")}
+      </div></fieldset>
+      <fieldset><legend>Sourced by EIR</legend>
+        <table class="qt"><thead><tr><th></th><th>Vendor</th><th>Brand</th><th>Catalogue no</th><th>List price</th><th>Disc %</th><th>Chosen</th><th></th></tr></thead><tbody id="qrows">${r.quotes.map(qrow).join("")}</tbody></table>
+        <button type="button" onclick="addQuoteRow()">+ Add quotation</button>
         <p class="note">Vendor missing? Close this, add it on the Vendors page, then come back. Net total is qty × list × (1 − disc).</p>
         ${lab("Why this one", inp("why", r.why, 'placeholder="Why this vendor and brand, and not the others"'), "w2")}
       </fieldset>
@@ -212,7 +219,11 @@
       <div class="bar"><button class="primary">Save</button><button type="button" onclick="closeModal()">Cancel</button></div>`,
       (fd) => { if (!id) { if (db.pos.some(x => x.poNo === fd.get("poNo").trim())) { alert("That PO number already exists."); return false; } p.id = nid(); db.pos.push(p); } Object.assign(p, { poNo: fd.get("poNo").trim(), vendorId: Number(fd.get("vendorId")), date: fd.get("date"), value: Number(fd.get("value")), tranches: [0, 1, 2].map(i => ({ pct: Number(fd.get(`t${i}_pct`) || 0), date: fd.get(`t${i}_date`) })).filter(x => x.pct > 0) }); save(`PO ${p.poNo} ${id ? "edited" : "added"}`); route(); });
   };
-.filter(c => c.status === st).reduce((a, c) => a + credit(c), 0); return { v, open: s("Open"), adj: s("Adjusted"), ref: s("Refunded"), tot: cs.reduce((a, c) => a + credit(c), 0) }; });
+
+  pages.vendors = () => {
+    const w = canWrite();
+    const credit = (c) => paidOnPo(c.poId) - Number(c.kept || 0);
+    const bal = db.vendors.map(v => { const cs = db.credits.filter(c => c.vendorId === v.id); const s = (st) => cs.filter(c => c.status === st).reduce((a, c) => a + credit(c), 0); return { v, open: s("Open"), adj: s("Adjusted"), ref: s("Refunded"), tot: cs.reduce((a, c) => a + credit(c), 0) }; });
     return `<h1>Vendors</h1>
     <div class="bar">${w ? '<button class="primary" onclick="editVendor(null)">+ Add vendor</button>' : ""}</div>
     <h2>A. Vendor list</h2>
@@ -413,14 +424,3 @@
   window.addEventListener("keydown", e => { if (e.key === "Escape") close(); });
   boot();
 })();
-
-  pages.vendors = () => {
-    const w = canWrite();
-    const credit = (c) => paidOnPo(c.poId) - Number(c.kept || 0);
-    const bal = db.vendors.map(v => { const cs = db.credits.filter(c => c.vendorId === v.id); const s = (st) => csuired'))}
-        ${lab("Item", inp("item", r.item, 'required placeholder="Name, pack size, grade"'), "w2")}
-        ${lab("Purpose", inp("purpose", r.purpose, 'placeholder="What experiment or step this is for"'), "w2")}
-      </div></fieldset>
-      <fieldset><legend>Sourced by EIR</legend>
-        <table class="qt"><thead><tr><th></th><th>Vendor</th><th>Brand</th><th>Catalogue no</th><th>List price</th><th>Disc %</th><th>Chosen</th><th></th></tr></thead><tbody id="qrows">${r.quotes.map(qrow).join("")}</tbody></table>
-        <button type="button" onclick="addQuoteRow(
