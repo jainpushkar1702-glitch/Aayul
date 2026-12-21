@@ -201,7 +201,7 @@
     <table><thead><tr><th></th><th>PO no</th><th>Vendor</th><th>PO date</th><th class="n">Order value incl GST</th><th>Tranches</th><th class="n">Paid</th><th class="n">Balance</th></tr></thead><tbody>
     ${[...db.pos].sort((a, b) => a.poNo.localeCompare(b.poNo)).map(p => { const pd = paidOnPo(p.id); return `<tr><td class="actions">${w ? `<button onclick="editPo(${p.id})">Edit</button>` : ""}</td><td>${h(p.poNo)}</td><td>${h((vendor(p.vendorId) || {}).name)}</td><td>${dmy(p.date)}</td><td class="n">${inr(p.value)}</td><td>${(p.tranches || []).map((t, i) => `<span class="${t.date && t.date <= today() && pd < p.value * (p.tranches.slice(0, i + 1).reduce((s, x) => s + x.pct, 0) / 100) - 0.5 ? "due" : ""}">${t.pct}% by ${dmy(t.date) || "?"}</span>`).join(" · ")}</td><td class="n">${inr(pd)}</td><td class="n">${inr(p.value - pd)}</td></tr>`; }).join("")}
     <tr class="total"><td colspan="4">Total</td><td class="n">${inr(db.pos.reduce((s, p) => s + Number(p.value), 0))}</td><td></td><td class="n">${inr(tOut)}</td><td class="n">${inr(db.pos.reduce((s, p) => s + Number(p.value), 0) - db.paymentsOut.filter(x => x.poId).reduce((s, x) => s + Number(x.amount), 0))}</td></tr></tbody></table>
-    <p class="note">A tranche turns red when its date has passed and the paid total has not reached it. Balance total counts only payments tied to a PO.</p>`;
+    `;
   };
   window.del = (coll, id) => { if (!confirm("Delete this entry? It cannot be undone.")) return; const i = db[coll].findIndex(x => x.id === id); const x = db[coll][i]; db[coll].splice(i, 1); save(`Deleted ${coll} ₹${inr(x.amount)} ${x.paidTo || x.from || ""}`); route(); };
   window.editPayIn = (id) => {
