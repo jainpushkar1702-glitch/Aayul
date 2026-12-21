@@ -1,0 +1,423 @@
+/* Aayul purchase and payments, local edition. One file, no server. Data saves itself in this browser on every change,
+   and can be written to / read from a backup file for sharing. */
+(function () {
+  let db = null;
+  const $ = (s, el = document) => el.querySelector(s);
+  const h = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const inr = (n) => (n === null || n === undefined || n === "" || isNaN(Number(n))) ? "" : Number(n).toLocaleString("en-IN", { maximumFractionDigits: 2 });
+  const dmy = (d) => d ? new Date(d + (d.length === 10 ? "T00:00:00" : "")).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "2-digit" }) : "";
+  const mlabel = (ym) => ym ? new Date(ym + "-01T00:00:00").toLocaleDateString("en-GB", { month: "short", year: "2-digit" }) : "";
+  const today = () => new Date().toISOString().slice(0, 10);
+  const nid = () => db.nextId++;
+  const vendor = (id) => db.vendors.find(v => v.id === Number(id));
+  const po = (id) => db.pos.find(p => p.id === Number(id));
+  const cat = (sub) => (db.subcategories.find(s => s.name === sub) || {}).category || "";
+  const net = (r, q) => q && q.list !== "" && q.list !== null ? Math.round(Number(r.qty) * Number(q.list) * (1 - Number(q.disc || 0) / 100) * 100) / 100 : 0;
+  const chosen = (r) => r.quotes[r.chosen] || null;
+  const paidOnPo = (id) => db.paymentsOut.filter(p => p.poId === id).reduce((s, p) => s + Number(p.amount), 0);
+
+  // ---------- cloud storage (Supabase): one JSON document, saved with a version check
+  const sb = window.supabase.createClient(window.SB_URL, window.SB_KEY);
+  let version = 0, me = null, polling = null;
+  const canWrite = () => !!me && ["doctor", "eir", "accountant", "analyst", "admin", "ca"].includes(me.role);
+  const isAdmin = () => !!me && me.role === "admin";
+  const who = () => (me && (me.full_name || me.username)) || "unknown";
+  async function fetchState() {
+    const { data, error } = await sb.from("app_state").select("data,version").eq("id", 1).single();
+    if (error) throw error;
+    db = data.data; version = data.version;
+    db.scheduled = db.scheduled || []; db.audit = db.audit || []; db.credits = db.credits || [];
+  }
+  async function save(what) {
+    if (what) db.audit.unshift({ at: new Date().toISOString(), who: who(), what });
+    if (db.audit.length > 2000) db.audit.length = 2000;
+    $("#saved").textContent = "saving…";
+    const { data: v, error } = await sb.rpc("save_state", { expected_version: version, new_data: db });
+    if (error) { $("#saved").textContent = "not saved"; alert("Could not save: " + error.message); await fetchState(); route(); return false; }
+    if (v === -1) { $("#saved").textContent = "not saved"; alert("Someone else saved a change a moment ago. The page has been refreshed; please redo your last change."); await fetchState(); route(); return false; }
+    version = v; $("#saved").textContent = "saved " + new Date().toLocaleTimeString("en-GB"); return true;
+  }
+  async function pollVersion() {
+    if ($("#modal").classList.contains("open")) return;
+    const { data } = await sb.from("app_state").select("version").eq("id", 1).single();
+    if (data && data.version !== version) { await fetchState(); route(); }
+  }
+  function download(name, blob) { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }
+  function backup() { download(`Aayul-backup-${today()}.json`, new Blob([JSON.stringify(db, null, 1)], { type: "application/json" })); }
+  function restore(file) {
+    const rd = new FileReader();
+    rd.onload = async () => { try { const d = JSON.parse(rd.result); if (!d.requests || !d.pos) throw 0; d.audit = db.audit; db = d; await save("Restored from backup " + file.name); route(); } catch { alert("That is not an Aayul backup file."); } };
+    rd.readAsText(file);
+  }
+
+  // ---------- sign in
+  const toEmail = (u) => u.trim().toLowerCase().replace(/\s+/g, "") + "@aayul.local";
+  async function signIn(username, password) {
+    const { error } = await sb.auth.signInWithPassword({ email: toEmail(username), password });
+    return error ? "Wrong username or password." : "";
+  }
+  async function loadMe() {
+    const { data: { user } } = await sb.auth.getUser();
+    if (!user) return false;
+    const { data } = await sb.from("profiles").select("id,username,full_name,role").eq("id", user.id).single();
+    me = data; return !!me;
+  }
+  function showLogin(msg) {
+    $(".shell").style.display = "none";
+    const el = $("#login"); el.style.display = "flex";
+    $("#login .err").textContent = msg || "";
+  }
+  async function boot() {
+    try { if (!(await loadMe())) return showLogin(""); } catch { return showLogin("Could not reach the server. Check the internet connection."); }
+    $("#login").style.display = "none"; $(".shell").style.display = "";
+    try { await fetchState(); } catch (e) { return showLogin("Signed in, but could not load data: " + (e.message || e)); }
+    route(); $("#saved").textContent = "connected";
+    clearInterval(polling); polling = setInterval(pollVersion, 15000);
+  }
+  window.doLogin = async (e) => {
+    e.preventDefault(); const f = e.target; f.querySelector("button").disabled = true;
+    const err = await signIn(f.username.value, f.password.value);
+    f.querySelector("button").disabled = false;
+    if (err) { $("#login .err").textContent = err; return; }
+    f.password.value = ""; await boot();
+  };
+  window.doLogout = async () => { await sb.auth.signOut(); me = null; clearInterval(polling); showLogin(""); };
+  window.changePassword = async () => {
+    const p1 = prompt("New password (at least 8 characters):"); if (p1 === null) return;
+    if (p1.length < 8) return alert("At least 8 characters.");
+    const { error } = await sb.auth.updateUser({ password: p1 });
+    alert(error ? "Could not change password: " + error.message : "Password changed.");
+  };
+  // ---------- modal
+  function modal(title, bodyHtml, onSave, wide) {
+    const m = $("#modal"); m.classList.add("open"); m.classList.toggle("wide", !!wide);
+    $("#modal .title").textContent = title; $("#modal form").innerHTML = bodyHtml;
+    $("#modal form").onsubmit = (e) => { e.preventDefault(); const fd = new FormData(e.target); if (onSave(fd, e.target) !== false) close(); };
+    const f = $("#modal form input:not([type=hidden]),#modal form select"); if (f) f.focus();
+  }
+  function close() { $("#modal").classList.remove("open"); }
+  const sel = (name, opts, val, extra = "") => `<select name="${name}" ${extra}>${opts.map(o => `<option value="${h(o.v)}" ${String(o.v) === String(val) ? "selected" : ""}>${h(o.l)}</option>`).join("")}</select>`;
+  const lab = (l, inner, cls = "") => `<label class="${cls}"><span>${l}</span>${inner}</label>`;
+  const inp = (name, val, extra = "") => `<input name="${name}" value="${h(val ?? "")}" ${extra}>`;
+  const monthOpts = () => { const o = []; const d = new Date(2026, 11, 1); for (let i = 0; i < 30; i++) { const x = new Date(d.getFullYear(), d.getMonth() + i, 1); const v = `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}`; o.push({ v, l: mlabel(v) }); } return o; };
+  const vendorOpts = () => [{ v: "", l: "pick vendor" }, ...db.vendors.map(v => ({ v: v.id, l: v.name }))];
+  const poOpts = (none = "none") => [{ v: "", l: none }, ...db.pos.map(p => ({ v: p.id, l: p.poNo }))];
+
+  // ---------- pages
+  const pages = {};
+  pages.requests = (q) => {
+    const months = [...new Set(db.requests.map(r => r.forMonth))].sort();
+    const month = q.m || months[months.length - 1] || "2026-12";
+    const rows = db.requests.filter(r => r.forMonth === month).sort((a, b) => a.reqNo.localeCompare(b.reqNo));
+    const active = rows.filter(r => r.status === "Active");
+    const sumNet = active.reduce((s, r) => s + net(r, chosen(r)), 0);
+    return `<h1>Requests · ${mlabel(month)}</h1>
+    <div class="bar">
+      <label>For month ${sel("m", [...new Set([...months, month, ...monthOpts().slice(0, 14).map(o => o.v)])].sort().map(v => ({ v, l: mlabel(v) })), month, 'onchange="go(\'requests\',{m:this.value})"')}</label>
+      <span class="note">${active.length} active items · chosen net ₹${inr(sumNet)}</span>
+      ${canWrite() ? `<button class="primary" onclick="editRequest(null,'${month}')">+ New request</button>` : ""}
+    </div>
+    <table><thead><tr><th></th><th>Req no</th><th>Status</th><th>Sub-category</th><th>Item</th><th class="n">Qty</th><th>Purpose</th><th>Quotations (vendor · brand · list · disc · net)</th><th>Chosen</th><th class="n">Chosen net</th><th>PO no</th><th>PO date</th><th class="n">Order value incl GST</th><th>Received</th></tr></thead>
+    <tbody>${rows.map(r => { const c = chosen(r); const p = po(r.poId); return `<tr>
+      <td class="actions">${canWrite() ? `<button onclick="editRequest(${r.id})">Edit</button>${r.status === "Active" ? `<button onclick="setStatus(${r.id},'Cancelled')">Cancel</button>` : `<button onclick="setStatus(${r.id},'Active')">Reactivate</button>`}` : ""}</td>
+      <td>${h(r.reqNo)}</td><td><span class="tag ${r.status.replace(" ", "")}">${r.status}</span></td><td>${h(r.subcat)}</td><td>${h(r.item)}</td><td class="n">${inr(r.qty)}</td>
+      <td>${r.purpose ? h(r.purpose) : '<span class="note">missing</span>'}</td>
+      <td>${r.quotes.map((x, i) => `<div ${i === r.chosen ? 'style="font-weight:bold"' : ""}>${i + 1}. ${h((vendor(x.vendorId) || {}).name)} · ${h(x.brand)} · ₹${inr(x.list)} · ${Number(x.disc || 0)}% · ₹${inr(net(r, x))}</div>`).join("")}</td>
+      <td>${c ? h((vendor(c.vendorId) || {}).name) + '<br><span class="note">' + h(c.brand) + "</span>" : ""}</td>
+      <td class="n">${inr(net(r, c))}</td><td>${p ? h(p.poNo) : ""}</td><td>${p ? dmy(p.date) : ""}</td><td class="n">${p ? inr(p.value) : ""}</td><td>${dmy(r.receivedOn)}</td></tr>`; }).join("")}
+      <tr class="total"><td colspan="9">Active items</td><td class="n">${inr(sumNet)}</td><td colspan="4"></td></tr></tbody></table>
+    <p class="note">Order value incl GST repeats on every item of the same PO, so it is not totalled here. See Payments for PO totals.</p>`;
+  };
+
+  window.setStatus = (id, s) => { const r = db.requests.find(r => r.id === id); r.status = s; save(`${r.reqNo} set ${s}`); route(); };
+  window.editRequest = (id, month) => {
+    const r = id ? db.requests.find(r => r.id === id) : { status: "Active", forMonth: month, subcat: "", item: "", qty: 1, purpose: "", quotes: [{}], chosen: 0, why: "", poId: "", receivedOn: "" };
+    const qrow = (x, i) => `<tr><td>${i + 1}.</td><td>${sel("q_vendor", vendorOpts(), x.vendorId, "required")}</td><td>${inp("q_brand", x.brand, 'placeholder="Brand"')}</td><td>${inp("q_cat", x.catNo)}</td><td>${inp("q_list", x.list, 'type="number" step="any" required')}</td><td>${inp("q_disc", x.disc ?? 0, 'type="number" step="any" style="width:60px"')}</td><td style="text-align:center"><input type="radio" name="chosen" value="${i}" ${i === (r.chosen || 0) ? "checked" : ""}></td><td><button type="button" onclick="this.closest('tr').remove()" title="Remove">×</button></td></tr>`;
+    modal(id ? `${r.reqNo} · ${r.item}` : "New request", `
+      <fieldset><legend>Requested by Aayul</legend><div class="grid">
+        ${lab("Status", sel("status", ["Active", "Cancelled", "On hold"].map(v => ({ v, l: v })), r.status))}
+        ${lab("For month", sel("forMonth", monthOpts(), r.forMonth))}
+        ${lab("Sub-category", sel("subcat", [{ v: "", l: "pick" }, ...db.subcategories.map(s => ({ v: s.name, l: s.name }))], r.subcat, "required"))}
+        ${lab("Qty", inp("qty", r.qty, 'type="number" step="any" required'))}
+        ${lab("Item", inp("item", r.item, 'required placeholder="Name, pack size, grade"'), "w2")}
+        ${lab("Purpose", inp("purpose", r.purpose, 'placeholder="What experiment or step this is for"'), "w2")}
+      </div></fieldset>
+      <fieldset><legend>Sourced by EIR</legend>
+        <table class="qt"><thead><tr><th></th><th>Vendor</th><th>Brand</th><th>Catalogue no</th><th>List price</th><th>Disc %</th><th>Chosen</th><th></th></tr></thead><tbody id="qrows">${r.quotes.map(qrow).join("")}</tbody></table>
+        <button type="button" onclick="addQuoteRow()">+ Add quotation</button>
+        <p class="note">Vendor missing? Close this, add it on the Vendors page, then come back. Net total is qty × list × (1 − disc).</p>
+        ${lab("Why this one", inp("why", r.why, 'placeholder="Why this vendor and brand, and not the others"'), "w2")}
+      </fieldset>
+      <fieldset><legend>Order and delivery</legend><div class="grid">
+        ${lab("Existing PO", sel("poId", poOpts(), r.poId))}
+        ${lab("Received on", inp("receivedOn", r.receivedOn, 'type="date"'))}
+      </div>
+      <details><summary>Or raise a new PO for this item</summary><div class="grid">
+        ${lab("PO no", inp("newPoNo", "", 'placeholder="CBPL/PO/2026-27/007"'))}${lab("PO date", inp("newPoDate", today(), 'type="date"'))}${lab("Order value incl GST", inp("newPoValue", "", 'type="number" step="any"'))}
+        <span class="note" style="align-self:end">Vendor is taken from the chosen quotation.</span>
+        ${[1, 2, 3].map(i => lab(`Tranche ${i}`, `<span class="row">${inp("t" + i + "_pct", "", 'type="number" step="any" placeholder="%" style="width:60px"')} by ${inp("t" + i + "_date", "", 'type="date"')}</span>`)).join("")}
+      </div></details></fieldset>
+      <div class="bar"><button class="primary" type="submit">Save</button><button type="button" onclick="closeModal()">Cancel</button></div>`,
+      (fd, form) => {
+        const qs = []; form.querySelectorAll("#qrows tr").forEach(tr => { const g = n => tr.querySelector(`[name=${n}]`).value; qs.push({ vendorId: Number(g("q_vendor")) || null, brand: g("q_brand"), catNo: g("q_cat"), list: g("q_list") === "" ? "" : Number(g("q_list")), disc: Number(g("q_disc") || 0) }); });
+        if (!qs.length) { alert("Add at least one quotation."); return false; }
+        const ch = form.querySelector("input[name=chosen]:checked"); const chIdx = ch ? [...form.querySelectorAll("input[name=chosen]")].indexOf(ch) : 0;
+        let poId = fd.get("poId") ? Number(fd.get("poId")) : "";
+        if (fd.get("newPoNo").trim()) {
+          if (db.pos.some(p => p.poNo === fd.get("newPoNo").trim())) { alert("That PO number already exists."); return false; }
+          const p = { id: nid(), poNo: fd.get("newPoNo").trim(), vendorId: qs[chIdx].vendorId, date: fd.get("newPoDate") || today(), value: Number(fd.get("newPoValue") || 0), tranches: [1, 2, 3].map(i => ({ pct: Number(fd.get(`t${i}_pct`) || 0), date: fd.get(`t${i}_date`) })).filter(t => t.pct > 0) };
+          db.pos.push(p); poId = p.id;
+        }
+        const forMonth = fd.get("forMonth");
+        if (!id) { const pre = mlabel(forMonth).slice(0, 3).toUpperCase(); const n = db.requests.filter(x => x.reqNo.startsWith(pre + "-")).reduce((m, x) => Math.max(m, Number(x.reqNo.split("-")[1]) || 0), 0) + 1; r.id = nid(); r.reqNo = `${pre}-${String(n).padStart(2, "0")}`; db.requests.push(r); }
+        Object.assign(r, { status: fd.get("status"), forMonth, subcat: fd.get("subcat"), item: fd.get("item").trim(), qty: Number(fd.get("qty")), purpose: fd.get("purpose").trim(), quotes: qs, chosen: chIdx, why: fd.get("why").trim(), poId, receivedOn: fd.get("receivedOn") });
+        save(`${id ? "Edited" : "Added"} ${r.reqNo}`); go("requests", { m: forMonth });
+      }, true);
+  };
+  window.addQuoteRow = () => { const tb = $("#qrows"); const i = tb.children.length; const tr = document.createElement("tr"); tr.innerHTML = `<td>${i + 1}.</td><td>${sel("q_vendor", vendorOpts(), "", "required")}</td><td>${inp("q_brand", "", 'placeholder="Brand"')}</td><td>${inp("q_cat", "")}</td><td>${inp("q_list", "", 'type="number" step="any" required')}</td><td>${inp("q_disc", 0, 'type="number" step="any" style="width:60px"')}</td><td style="text-align:center"><input type="radio" name="chosen" value="${i}"></td><td><button type="button" onclick="this.closest('tr').remove()" title="Remove">×</button></td>`; tb.appendChild(tr); };
+  window.closeModal = close;
+
+  pages.payments = () => {
+    const tIn = db.paymentsIn.reduce((s, r) => s + Number(r.amount), 0), tOut = db.paymentsOut.reduce((s, r) => s + Number(r.amount), 0);
+    const w = canWrite();
+    return `<h1>Payments</h1>
+    <div class="kpis"><div class="kpi"><div class="l">Funds received</div><div class="v">₹${inr(tIn)}</div></div><div class="kpi"><div class="l">Paid out</div><div class="v">₹${inr(tOut)}</div></div><div class="kpi"><div class="l">Cash in hand</div><div class="v">₹${inr(tIn - tOut)}</div></div></div>
+    <h2>A. Funds received ${w ? '<button onclick="editPayIn(null)">+ Add</button>' : ""}</h2>
+    <table><thead><tr><th></th><th>Date</th><th>Received from</th><th class="n">Amount</th><th>Mode</th><th>Bank reference</th><th>Note</th></tr></thead><tbody>
+    ${db.paymentsIn.length ? "" : '<tr><td colspan="7" class="note">No entries yet</td></tr>'}
+    ${[...db.paymentsIn].sort((a, b) => a.date.localeCompare(b.date)).map(r => `<tr><td class="actions">${w ? `<button onclick="editPayIn(${r.id})">Edit</button><button onclick="del('paymentsIn',${r.id})">Delete</button>` : ""}</td><td>${dmy(r.date)}</td><td>${h(r.from)}</td><td class="n">${inr(r.amount)}</td><td>${h(r.mode)}</td><td>${h(r.ref)}</td><td>${h(r.note)}</td></tr>`).join("")}
+    <tr class="total"><td colspan="3">Total</td><td class="n">${inr(tIn)}</td><td colspan="3"></td></tr></tbody></table>
+    <h2>B. Paid out ${w ? '<button onclick="editPayOut(null)">+ Add</button>' : ""}</h2>
+    <table><thead><tr><th></th><th>Date</th><th>Paid to</th><th class="n">Amount</th><th>Mode</th><th>Bank reference</th><th>Note</th><th>PO no</th><th>Broad category</th></tr></thead><tbody>
+    ${[...db.paymentsOut].sort((a, b) => a.date.localeCompare(b.date)).map(r => `<tr><td class="actions">${w ? `<button onclick="editPayOut(${r.id})">Edit</button><button onclick="del('paymentsOut',${r.id})">Delete</button>` : ""}</td><td>${dmy(r.date)}</td><td>${h(r.paidTo)}</td><td class="n">${inr(r.amount)}</td><td>${h(r.mode)}</td><td>${h(r.ref)}</td><td>${h(r.note)}</td><td>${h((po(r.poId) || {}).poNo)}</td><td>${h(r.category)}</td></tr>`).join("")}
+    <tr class="total"><td colspan="3">Total</td><td class="n">${inr(tOut)}</td><td colspan="5"></td></tr></tbody></table>
+    <h2>C. Purchase orders, paid and balance ${w ? '<button onclick="editPo(null)">+ Add PO</button>' : ""}</h2>
+    <table><thead><tr><th></th><th>PO no</th><th>Vendor</th><th>PO date</th><th class="n">Order value incl GST</th><th>Tranches</th><th class="n">Paid</th><th class="n">Balance</th></tr></thead><tbody>
+    ${[...db.pos].sort((a, b) => a.poNo.localeCompare(b.poNo)).map(p => { const pd = paidOnPo(p.id); return `<tr><td class="actions">${w ? `<button onclick="editPo(${p.id})">Edit</button>` : ""}</td><td>${h(p.poNo)}</td><td>${h((vendor(p.vendorId) || {}).name)}</td><td>${dmy(p.date)}</td><td class="n">${inr(p.value)}</td><td>${(p.tranches || []).map((t, i) => `<span class="${t.date && t.date <= today() && pd < p.value * (p.tranches.slice(0, i + 1).reduce((s, x) => s + x.pct, 0) / 100) - 0.5 ? "due" : ""}">${t.pct}% by ${dmy(t.date) || "?"}</span>`).join(" · ")}</td><td class="n">${inr(pd)}</td><td class="n">${inr(p.value - pd)}</td></tr>`; }).join("")}
+    <tr class="total"><td colspan="4">Total</td><td class="n">${inr(db.pos.reduce((s, p) => s + Number(p.value), 0))}</td><td></td><td class="n">${inr(tOut)}</td><td class="n">${inr(db.pos.reduce((s, p) => s + Number(p.value), 0) - db.paymentsOut.filter(x => x.poId).reduce((s, x) => s + Number(x.amount), 0))}</td></tr></tbody></table>
+    <p class="note">A tranche turns red when its date has passed and the paid total has not reached it. Balance total counts only payments tied to a PO.</p>`;
+  };
+  window.del = (coll, id) => { if (!confirm("Delete this entry? It cannot be undone.")) return; const i = db[coll].findIndex(x => x.id === id); const x = db[coll][i]; db[coll].splice(i, 1); save(`Deleted ${coll} ₹${inr(x.amount)} ${x.paidTo || x.from || ""}`); route(); };
+  window.editPayIn = (id) => {
+    const r = id ? db.paymentsIn.find(x => x.id === id) : { date: today(), from: "T9L", amount: "", mode: "NEFT", ref: "", note: "" };
+    modal(id ? "Edit receipt" : "Funds received", `<div class="grid g2">${lab("Date", inp("date", r.date, 'type="date" required'))}${lab("Received from", inp("from", r.from, "required"))}${lab("Amount", inp("amount", r.amount, 'type="number" step="any" required'))}${lab("Mode", inp("mode", r.mode))}${lab("Bank reference", inp("ref", r.ref))}${lab("Note", inp("note", r.note))}</div><div class="bar"><button class="primary">Save</button><button type="button" onclick="closeModal()">Cancel</button></div>`,
+      (fd) => { if (!id) { r.id = nid(); db.paymentsIn.push(r); } Object.assign(r, { date: fd.get("date"), from: fd.get("from").trim(), amount: Number(fd.get("amount")), mode: fd.get("mode"), ref: fd.get("ref"), note: fd.get("note") }); save(`Receipt ₹${inr(r.amount)} from ${r.from}`); route(); });
+  };
+  window.editPayOut = (id) => {
+    const r = id ? db.paymentsOut.find(x => x.id === id) : { date: today(), paidTo: "", vendorId: "", amount: "", mode: "NEFT", ref: "", note: "", poId: "", category: "" };
+    modal(id ? "Edit payment" : "Paid out", `<div class="grid g2">${lab("Date", inp("date", r.date, 'type="date" required'))}${lab("Paid to (vendor, person, or anyone)", inp("paidTo", r.paidTo, 'required list="vendornames"'))}${lab("Amount", inp("amount", r.amount, 'type="number" step="any" required'))}${lab("Mode", inp("mode", r.mode))}${lab("Bank reference", inp("ref", r.ref))}${lab("Note", inp("note", r.note))}${lab("PO no (blank for salaries etc)", sel("poId", poOpts(), r.poId))}${lab("Broad category", sel("category", [{ v: "", l: "pick" }, ...db.categories.map(c => ({ v: c, l: c }))], r.category, "required"))}</div>
+      <datalist id="vendornames">${db.vendors.map(v => `<option value="${h(v.name)}">`).join("")}</datalist>
+      <p class="note">Salaries: one row per bank transfer, PO blank, category Salaries and training. Record the net amount that left the bank.</p>
+      <div class="bar"><button class="primary">Save</button><button type="button" onclick="closeModal()">Cancel</button></div>`,
+      (fd) => { if (!id) { r.id = nid(); db.paymentsOut.push(r); } const v = db.vendors.find(v => v.name === fd.get("paidTo").trim()); Object.assign(r, { date: fd.get("date"), paidTo: fd.get("paidTo").trim(), vendorId: v ? v.id : "", amount: Number(fd.get("amount")), mode: fd.get("mode"), ref: fd.get("ref"), note: fd.get("note"), poId: fd.get("poId") ? Number(fd.get("poId")) : "", category: fd.get("category") }); save(`Payment ₹${inr(r.amount)} to ${r.paidTo}`); route(); });
+  };
+  window.editPo = (id) => {
+    const p = id ? db.pos.find(x => x.id === id) : { poNo: "", vendorId: "", date: today(), value: "", tranches: [] };
+    const t = (i) => p.tranches[i] || { pct: "", date: "" };
+    modal(id ? "Edit PO " + p.poNo : "New purchase order", `<div class="grid g2">${lab("PO no", inp("poNo", p.poNo, "required"))}${lab("Vendor", sel("vendorId", vendorOpts(), p.vendorId, "required"))}${lab("PO date", inp("date", p.date, 'type="date" required'))}${lab("Order value incl GST", inp("value", p.value, 'type="number" step="any" required'))}
+      ${[0, 1, 2].map(i => lab(`Tranche ${i + 1}`, `<span class="row">${inp("t" + i + "_pct", t(i).pct, 'type="number" step="any" placeholder="%" style="width:60px"')} by ${inp("t" + i + "_date", t(i).date, 'type="date"')}</span>`)).join("")}</div>
+      <div class="bar"><button class="primary">Save</button><button type="button" onclick="closeModal()">Cancel</button></div>`,
+      (fd) => { if (!id) { if (db.pos.some(x => x.poNo === fd.get("poNo").trim())) { alert("That PO number already exists."); return false; } p.id = nid(); db.pos.push(p); } Object.assign(p, { poNo: fd.get("poNo").trim(), vendorId: Number(fd.get("vendorId")), date: fd.get("date"), value: Number(fd.get("value")), tranches: [0, 1, 2].map(i => ({ pct: Number(fd.get(`t${i}_pct`) || 0), date: fd.get(`t${i}_date`) })).filter(x => x.pct > 0) }); save(`PO ${p.poNo} ${id ? "edited" : "added"}`); route(); });
+  };
+
+  pages.vendors = () => {
+    const w = canWrite();
+    const credit = (c) => paidOnPo(c.poId) - Number(c.kept || 0);
+    const bal = db.vendors.map(v => { const cs = db.credits.filter(c => c.vendorId === v.id); const s = (st) => cs.filter(c => c.status === st).reduce((a, c) => a + credit(c), 0); return { v, open: s("Open"), adj: s("Adjusted"), ref: s("Refunded"), tot: cs.reduce((a, c) => a + credit(c), 0) }; });
+    return `<h1>Vendors</h1>
+    <div class="bar">${w ? '<button class="primary" onclick="editVendor(null)">+ Add vendor</button>' : ""}</div>
+    <h2>A. Vendor list</h2>
+    <table><thead><tr><th></th><th>Vendor</th><th>GSTIN</th><th>Contact</th><th>Notes</th><th class="n">POs</th><th class="n">Paid to date</th></tr></thead><tbody>
+    ${db.vendors.map(v => `<tr><td class="actions">${w ? `<button onclick="editVendor(${v.id})">Edit</button>` : ""}</td><td>${h(v.name)}</td><td>${h(v.gstin)}</td><td>${h(v.contact)}</td><td>${h(v.notes)}</td><td class="n">${db.pos.filter(p => p.vendorId === v.id).length}</td><td class="n">${inr(db.paymentsOut.filter(p => p.vendorId === v.id).reduce((s, p) => s + Number(p.amount), 0))}</td></tr>`).join("")}</tbody></table>
+    <h2>B. Credit ledger ${w ? '<button onclick="editCredit(null)">+ Record credit</button>' : ""}</h2>
+    <p class="note">Money sitting with a vendor after a cancelled or over-paid order. Paid on this PO fills in from Payments; you type only what the vendor kept. Nothing here touches Cash Flow, because a credit is not a bank movement.</p>
+    <table><thead><tr><th></th><th>Date</th><th>Vendor</th><th>Against PO</th><th class="n">Paid on this PO</th><th class="n">Kept by vendor</th><th class="n">Credit</th><th>Reason</th><th>Status</th><th>Adjusted against</th><th>Adjusted on</th></tr></thead><tbody>
+    ${db.credits.length ? "" : '<tr><td colspan="11" class="note">No credits recorded</td></tr>'}
+    ${db.credits.map(c => `<tr><td class="actions">${w ? `<button onclick="editCredit(${c.id})">Edit</button>` : ""}</td><td>${dmy(c.date)}</td><td>${h((vendor(c.vendorId) || {}).name)}</td><td>${h((po(c.poId) || {}).poNo)}</td><td class="n">${inr(paidOnPo(c.poId))}</td><td class="n">${inr(c.kept)}</td><td class="n">${inr(credit(c))}</td><td>${h(c.reason)}</td><td>${h(c.status)}</td><td>${h((po(c.adjPoId) || {}).poNo)}</td><td>${dmy(c.adjOn)}</td></tr>`).join("")}</tbody></table>
+    <h2>C. Balance by vendor</h2>
+    <table><thead><tr><th>Vendor</th><th class="n">Credit open</th><th class="n">Adjusted</th><th class="n">Refunded</th><th class="n">Total credit</th></tr></thead><tbody>
+    ${bal.map(b => `<tr><td>${h(b.v.name)}</td><td class="n">${inr(b.open)}</td><td class="n">${inr(b.adj)}</td><td class="n">${inr(b.ref)}</td><td class="n">${inr(b.tot)}</td></tr>`).join("")}
+    <tr class="total"><td>Total</td><td class="n">${inr(bal.reduce((s, b) => s + b.open, 0))}</td><td class="n">${inr(bal.reduce((s, b) => s + b.adj, 0))}</td><td class="n">${inr(bal.reduce((s, b) => s + b.ref, 0))}</td><td class="n">${inr(bal.reduce((s, b) => s + b.tot, 0))}</td></tr></tbody></table>`;
+  };
+  window.editVendor = (id) => {
+    const v = id ? db.vendors.find(x => x.id === id) : { name: "", gstin: "", contact: "", notes: "" };
+    modal(id ? "Edit vendor" : "Add vendor", `<div class="grid g2">${lab("Vendor name", inp("name", v.name, "required"), "w2")}${lab("GSTIN", inp("gstin", v.gstin))}${lab("Contact (name, phone, email)", inp("contact", v.contact))}${lab("Notes", inp("notes", v.notes), "w2")}</div><div class="bar"><button class="primary">Save</button><button type="button" onclick="closeModal()">Cancel</button></div>`,
+      (fd) => { const name = fd.get("name").trim(); if (!id && db.vendors.some(x => x.name.toLowerCase() === name.toLowerCase())) { alert("That vendor already exists."); return false; } if (!id) { v.id = nid(); db.vendors.push(v); } Object.assign(v, { name, gstin: fd.get("gstin"), contact: fd.get("contact"), notes: fd.get("notes") }); save(`Vendor ${name} ${id ? "edited" : "added"}`); route(); });
+  };
+  window.editCredit = (id) => {
+    const c = id ? db.credits.find(x => x.id === id) : { date: today(), vendorId: "", poId: "", kept: 0, reason: "Order cancelled", status: "Open", adjPoId: "", adjOn: "" };
+    modal(id ? "Edit credit" : "Record vendor credit", `<div class="grid g2">${lab("Date", inp("date", c.date, 'type="date" required'))}${lab("Vendor", sel("vendorId", vendorOpts(), c.vendorId, "required"))}${lab("Against PO", sel("poId", poOpts("pick PO"), c.poId, 'required onchange="document.getElementById(\'paidhint\').textContent=\'Paid on this PO: ₹\'+paidOnPoText(this.value)"'))}<span class="note" id="paidhint" style="align-self:end">Paid on this PO: ₹${inr(paidOnPo(c.poId))}</span>${lab("Kept by vendor (cancellation fee etc, 0 if none)", inp("kept", c.kept, 'type="number" step="any" required'))}${lab("Reason", sel("reason", ["Order cancelled", "Overpaid", "Goods returned", "Short supply"].map(v => ({ v, l: v })), c.reason))}${lab("Status", sel("status", ["Open", "Adjusted", "Refunded"].map(v => ({ v, l: v })), c.status))}${lab("Adjusted against PO", sel("adjPoId", poOpts(), c.adjPoId))}${lab("Adjusted / refunded on", inp("adjOn", c.adjOn, 'type="date"'))}</div><div class="bar"><button class="primary">Save</button><button type="button" onclick="closeModal()">Cancel</button></div>`,
+      (fd) => { if (!id) { c.id = nid(); db.credits.push(c); } Object.assign(c, { date: fd.get("date"), vendorId: Number(fd.get("vendorId")), poId: Number(fd.get("poId")), kept: Number(fd.get("kept") || 0), reason: fd.get("reason"), status: fd.get("status"), adjPoId: fd.get("adjPoId") ? Number(fd.get("adjPoId")) : "", adjOn: fd.get("adjOn") }); save(`Credit recorded for ${(vendor(c.vendorId) || {}).name}`); route(); });
+  };
+  window.paidOnPoText = (id) => inr(paidOnPo(Number(id)));
+
+  function cashRows(from, to) {
+    const inRange = (d) => (!from || d >= from) && (!to || d <= to);
+    const months = [...new Set([...db.paymentsIn, ...db.paymentsOut].filter(p => inRange(p.date)).map(p => p.date.slice(0, 7)))].sort();
+    const get = (m, f) => f.filter(p => p.date.slice(0, 7) === m && inRange(p.date)).reduce((s, p) => s + Number(p.amount), 0);
+    const rows = [["Rs", ...months.map(mlabel), "Total"]];
+    const ins = months.map(m => get(m, db.paymentsIn)); rows.push(["Funds received", ...ins, ins.reduce((a, b) => a + b, 0)]);
+    rows.push(["Paid out, by broad category"]);
+    const outs = db.categories.map(c => { const v = months.map(m => get(m, db.paymentsOut.filter(p => p.category === c))); rows.push(["  " + c, ...v, v.reduce((a, b) => a + b, 0)]); return v; });
+    const tot = months.map((_, i) => outs.reduce((s, v) => s + v[i], 0)); rows.push(["Total paid out", ...tot, tot.reduce((a, b) => a + b, 0)]);
+    const netm = months.map((_, i) => ins[i] - tot[i]); rows.push(["Net cash movement", ...netm, netm.reduce((a, b) => a + b, 0)]);
+    let run = 0; rows.push(["Cash in hand, cumulative", ...netm.map(n => (run += n)), ""]);
+    return rows;
+  }
+  pages.cashflow = (q) => {
+    const rows = cashRows(q.from, q.to);
+    return `<h1>Cash Flow · actuals by month</h1>
+    <div class="bar"><label>From <input type="date" id="cf_from" value="${h(q.from || "")}"></label><label>To <input type="date" id="cf_to" value="${h(q.to || "")}"></label><button onclick="go('cashflow',{from:document.getElementById('cf_from').value,to:document.getElementById('cf_to').value})">Apply</button><button onclick="go('cashflow',{})">All</button></div>
+    <table><thead><tr>${rows[0].map((c, i) => `<th class="${i ? "n" : ""}">${h(c)}</th>`).join("")}</tr></thead><tbody>
+    ${rows.slice(1).map(r => r.length === 1 ? `<tr><td colspan="${rows[0].length}" style="background:var(--grey-l);font-weight:bold">${h(r[0])}</td></tr>` : `<tr class="${/^Total|^Net/.test(r[0]) ? "total" : ""}"><td>${h(r[0])}</td>${r.slice(1).map(v => `<td class="n">${v === "" ? "" : (v ? inr(v) : "")}</td>`).join("")}</tr>`).join("")}
+    </tbody></table>${rows[0].length === 2 ? '<p class="note">No payments in this range.</p>' : ""}`;
+  };
+
+
+  // ---------- due schedule (tranches across all live POs)
+  function dueRows() {
+    const out = [];
+    db.pos.forEach(p => {
+      const items = db.requests.filter(r => r.poId === p.id);
+      if (items.length && items.every(r => r.status === "Cancelled")) return;   // whole order cancelled
+      let paid = paidOnPo(p.id), cum = 0;
+      (p.tranches || []).forEach((t, i) => {
+        const amt = Math.round(Number(p.value) * t.pct) / 100; cum += amt;
+        let covered = Math.min(amt, Math.max(0, paid - (cum - amt)));          // payments fill tranches in order
+        if (covered < 1) covered = 0;                                            // ignore paise-level spill
+        const open = Math.round((amt - covered) * 100) / 100;
+        if (open >= 1) out.push({ date: t.date || "", po: p, seq: i + 1, pct: t.pct, amt, covered, open });
+      });
+    });
+    return out.sort((a, b) => (a.date || "9999").localeCompare(b.date || "9999"));
+  }
+  // A scheduled item counts as paid when it was marked paid, OR when Payments holds a matching outflow:
+  // same payee (case-insensitive), same amount within Rs 1, same broad category, dated within 45 days before or after the due date.
+  // Each payment can settle only one scheduled item.
+  function openScheduled() {
+    const used = new Set((db.scheduled || []).map(x => x.paidId).filter(Boolean));
+    const out = [];
+    for (const x of [...(db.scheduled || [])].sort((a, b) => a.date.localeCompare(b.date))) {
+      if (x.paidId) continue;
+      const lim = 45 * 86400000, due = new Date(x.date + "T00:00:00").getTime();
+      const hit = db.paymentsOut.find(p => !used.has(p.id) && p.paidTo.trim().toLowerCase() === x.payee.trim().toLowerCase()
+        && Math.abs(Number(p.amount) - Number(x.amount)) < 1 && p.category === x.category
+        && Math.abs(new Date(p.date + "T00:00:00").getTime() - due) <= lim);
+      if (hit) { used.add(hit.id); continue; }
+      out.push(x);
+    }
+    return out;
+  }
+  pages.due = () => {
+    const rows = dueRows(), t = today();
+    const d = new Date(t + "T00:00:00"); const wk = new Date(d); wk.setDate(d.getDate() + 7); const w7 = wk.toISOString().slice(0, 10);
+    const mo = new Date(d); mo.setDate(d.getDate() + 30); const d30 = mo.toISOString().slice(0, 10);
+    const grp = (r) => !r.date ? "No date set" : r.date < t ? "Overdue" : r.date <= w7 ? "This week" : r.date <= d30 ? "Next 30 days" : "Later";
+    const order = ["Overdue", "This week", "Next 30 days", "Later", "No date set"];
+    const cash = db.paymentsIn.reduce((s, r) => s + Number(r.amount), 0) - db.paymentsOut.reduce((s, r) => s + Number(r.amount), 0);
+    const due30 = rows.filter(r => r.date && r.date <= d30).reduce((s, r) => s + r.open, 0);
+    const short = Math.max(0, due30 - cash);
+    // first date on which cumulative dues exceed cash in hand
+    let run = 0, needBy = "";
+    for (const r of rows) { if (!r.date) break; run += r.open; if (run > cash) { needBy = r.date; break; } }
+    const sum = (a) => a.reduce((s, r) => s + r.open, 0);
+    const sch = openScheduled();
+    const schDue30 = sch.filter(x => x.date <= d30).reduce((s, x) => s + Number(x.amount), 0);
+    const allDue = [...rows.map(r => ({ date: r.date, open: r.open })), ...sch.map(x => ({ date: x.date, open: Number(x.amount) }))].filter(x => x.date).sort((a, b) => a.date.localeCompare(b.date));
+    let run2 = 0, needBy2 = ""; for (const r of allDue) { run2 += r.open; if (run2 > cash) { needBy2 = r.date; break; } }
+    const short2 = Math.max(0, due30 + schDue30 - cash);
+    const w = canWrite();
+    return `<h1>Due · payments coming up</h1>
+    <div class="kpis"><div class="kpi"><div class="l">Cash in hand today</div><div class="v">₹${inr(cash)}</div></div><div class="kpi"><div class="l">Due in next 30 days</div><div class="v">₹${inr(due30)}</div></div><div class="kpi"><div class="l">Salaries and other scheduled, 30 days</div><div class="v">₹${inr(schDue30)}</div></div><div class="kpi ${short2 ? "warn" : ""}"><div class="l">Top-up needed</div><div class="v">₹${inr(short2)}</div></div></div>
+    <h2>Salaries and other scheduled payments ${w ? '<button onclick="editSched(null)">+ Add</button>' : ""}</h2>
+    <div class="card"><table><thead><tr><th></th><th>Due date</th><th>Payee</th><th>Category</th><th>Note</th><th class="n">Amount</th></tr></thead><tbody>
+    ${sch.length ? "" : '<tr><td colspan="6" class="note">Nothing scheduled</td></tr>'}
+    ${sch.map(x => `<tr class="${x.date < t ? "od" : ""}"><td class="actions">${w ? `<button onclick="editSched(${x.id})">Edit</button><button onclick="markPaid(${x.id})">Mark paid</button>` : ""}</td><td>${dmy(x.date)}</td><td>${h(x.payee)}</td><td>${h(x.category)}</td><td>${h(x.note)}</td><td class="n">${inr(x.amount)}</td></tr>`).join("")}
+    <tr class="total"><td colspan="5">Total scheduled, unpaid</td><td class="n">${inr(sch.reduce((s, x) => s + Number(x.amount), 0))}</td></tr></tbody></table></div>
+    <h2 style="margin-top:26px">PO tranches</h2>
+    ${order.map(g => { const rs = rows.filter(r => grp(r) === g); if (!rs.length) return ""; return `<h2>${g} · ₹${inr(sum(rs))}</h2>
+    <div class="card"><table><thead><tr><th>Due date</th><th>PO no</th><th>Vendor</th><th>Tranche</th><th class="n">Order value incl GST</th><th class="n">Tranche amount</th><th class="n">Already paid on it</th><th class="n">Still to pay</th></tr></thead><tbody>
+    ${rs.map(r => `<tr class="${g === "Overdue" ? "od" : ""}"><td>${dmy(r.date) || '<span class="note">not set</span>'}</td><td>${h(r.po.poNo)}</td><td>${h((vendor(r.po.vendorId) || {}).name)}</td><td>${r.seq} of ${r.po.tranches.length} · ${r.pct}%</td><td class="n">${inr(r.po.value)}</td><td class="n">${inr(r.amt)}</td><td class="n">${inr(r.covered)}</td><td class="n">${inr(r.open)}</td></tr>`).join("")}
+    </tbody></table></div>`; }).join("") || '<p class="note">Nothing due. Either every PO is paid up or no tranches have been entered on the POs yet (Payments → PO → Edit).</p>'}`;
+  };
+
+  window.editSched = (id) => {
+    db.scheduled = db.scheduled || [];
+    const x = id ? db.scheduled.find(y => y.id === id) : { date: today(), payee: "", amount: "", category: "Salaries and training", note: "" };
+    modal(id ? "Edit scheduled payment" : "Schedule a payment", `<div class="grid g2">${lab("Due date", inp("date", x.date, 'type="date" required'))}${lab("Payee", inp("payee", x.payee, "required"))}${lab("Amount", inp("amount", x.amount, 'type="number" step="any" required'))}${lab("Broad category", sel("category", db.categories.map(c => ({ v: c, l: c })), x.category))}${lab("Note", inp("note", x.note), "w2")}</div>
+      <p class="note">For salaries: one line per person per month. It clears from Due on its own once Payments has a paid-out row to the same payee, same amount and same category within 45 days of the due date. Mark paid does the same in one click.</p>
+      <div class="bar"><button class="primary">Save</button>${id ? `<button type="button" onclick="delSched(${id})">Delete</button>` : ""}<button type="button" onclick="closeModal()">Cancel</button></div>`,
+      (fd) => { if (!id) { x.id = nid(); x.paidId = ""; db.scheduled.push(x); } Object.assign(x, { date: fd.get("date"), payee: fd.get("payee").trim(), amount: Number(fd.get("amount")), category: fd.get("category"), note: fd.get("note") }); save(`Scheduled ₹${inr(x.amount)} to ${x.payee}`); route(); });
+  };
+  window.delSched = (id) => { if (!confirm("Remove this scheduled payment?")) return; db.scheduled = db.scheduled.filter(x => x.id !== id); save("Removed a scheduled payment"); close(); route(); };
+  window.markPaid = (id) => {
+    const x = db.scheduled.find(y => y.id === id);
+    const ref = prompt(`Paid ₹${inr(x.amount)} to ${x.payee}. Bank reference (optional):`, ""); if (ref === null) return;
+    const p = { id: nid(), date: today(), paidTo: x.payee, vendorId: "", amount: Number(x.amount), mode: "NEFT", ref, note: x.note, poId: "", category: x.category };
+    db.paymentsOut.push(p); x.paidId = p.id; save(`Paid scheduled ₹${inr(x.amount)} to ${x.payee}`); route();
+  };
+  pages.reports = (q) => `<h1>Reports</h1>
+    <p>Pick a range (leave blank for everything) and download. The Excel file has one sheet per page, in the same column order as the screens.</p>
+    <div class="bar"><label>From <input type="date" id="r_from"></label><label>To <input type="date" id="r_to"></label><button class="primary" onclick="exportXlsx()">Download Excel</button><button onclick="backup()">Save backup (.json)</button><label class="file">Open backup<input type="file" accept=".json" onchange="restoreFile(this.files[0])"></label></div>
+    <h2>Who did what</h2>
+    <table><thead><tr><th>When</th><th>Who</th><th>What</th></tr></thead><tbody>${db.audit.slice(0, 200).map(a => `<tr><td>${new Date(a.at).toLocaleString("en-GB")}</td><td>${h(a.who)}</td><td>${h(a.what)}</td></tr>`).join("") || '<tr><td colspan="3" class="note">Nothing yet</td></tr>'}</tbody></table>`;
+  window.backup = backup; window.restoreFile = restore;
+  window.exportXlsx = () => {
+    const from = $("#r_from").value, to = $("#r_to").value; const inRange = (d) => (!from || d >= from) && (!to || d <= to);
+    const monthIn = (ym) => inRange(ym + "-15");
+    const wb = XLSX.utils.book_new();
+    const reqs = db.requests.filter(r => monthIn(r.forMonth)).sort((a, b) => a.reqNo.localeCompare(b.reqNo)).map(r => { const c = chosen(r); const p = po(r.poId); const o = { "Req no": r.reqNo, Status: r.status, "For month": mlabel(r.forMonth), "Sub-category": r.subcat, "Broad category": cat(r.subcat), Item: r.item, Qty: r.qty, Purpose: r.purpose }; r.quotes.forEach((x, i) => { o[`Vendor ${i + 1}`] = (vendor(x.vendorId) || {}).name || ""; o[`Brand ${i + 1}`] = x.brand; o[`List ${i + 1}`] = x.list; o[`Disc % ${i + 1}`] = x.disc; o[`Net ${i + 1}`] = net(r, x); }); Object.assign(o, { "Chosen vendor": c ? (vendor(c.vendorId) || {}).name : "", "Chosen brand": c ? c.brand : "", "Chosen net": net(r, c), "Why this one": r.why, "PO no": p ? p.poNo : "", "PO date": p ? p.date : "", "Order value incl GST": p ? p.value : "", "Received on": r.receivedOn }); return o; });
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(reqs), "Requests");
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(db.paymentsIn.filter(p => inRange(p.date)).map(p => ({ Date: p.date, "Received from": p.from, Amount: p.amount, Mode: p.mode, "Bank reference": p.ref, Note: p.note }))), "Funds received");
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(db.paymentsOut.filter(p => inRange(p.date)).map(p => ({ Date: p.date, "Paid to": p.paidTo, Amount: p.amount, Mode: p.mode, "Bank reference": p.ref, Note: p.note, "PO no": (po(p.poId) || {}).poNo || "", "Broad category": p.category }))), "Paid out");
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(db.pos.filter(p => inRange(p.date)).map(p => ({ "PO no": p.poNo, Vendor: (vendor(p.vendorId) || {}).name, "PO date": p.date, "Order value incl GST": p.value, Tranches: (p.tranches || []).map(t => `${t.pct}% by ${t.date}`).join("; "), Paid: paidOnPo(p.id), Balance: p.value - paidOnPo(p.id) }))), "Purchase orders");
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(db.credits.filter(c => inRange(c.date)).map(c => ({ Date: c.date, Vendor: (vendor(c.vendorId) || {}).name, "Against PO": (po(c.poId) || {}).poNo, "Paid on this PO": paidOnPo(c.poId), "Kept by vendor": c.kept, Credit: paidOnPo(c.poId) - Number(c.kept || 0), Reason: c.reason, Status: c.status, "Adjusted against": (po(c.adjPoId) || {}).poNo || "", "Adjusted on": c.adjOn }))), "Vendor credits");
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(dueRows().filter(r => !r.date || inRange(r.date)).map(r => ({ "Due date": r.date, "PO no": r.po.poNo, Vendor: (vendor(r.po.vendorId) || {}).name, Tranche: `${r.seq} of ${r.po.tranches.length}`, "%": r.pct, "Order value incl GST": r.po.value, "Tranche amount": r.amt, "Already paid on it": r.covered, "Still to pay": r.open }))), "Due");
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet((db.scheduled || []).filter(x => inRange(x.date)).map(x => ({ "Due date": x.date, Payee: x.payee, Amount: x.amount, "Broad category": x.category, Note: x.note, Status: openScheduled().some(o => o.id === x.id) ? "Unpaid" : "Paid" }))), "Scheduled");
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(cashRows(from, to)), "Cash Flow");
+    XLSX.writeFile(wb, `Aayul-Spend-${from || "all"}-to-${to || today()}.xlsx`);
+    save("Downloaded Excel report");
+  };
+
+  pages.access = () => {
+    if (!isAdmin()) return `<h1>Access</h1><p class="note">Admin only.</p>`;
+    return `<h1>Access</h1>
+    <p class="note">Who can sign in and what they may do. Readers see everything but cannot change anything. Password resets are done here, since there are no email accounts.</p>
+    <div id="acc"><p class="note">Loading…</p></div>`;
+  };
+  async function renderAccess() {
+    const { data: rows, error } = await sb.from("profiles").select("id,username,full_name,role").order("username");
+    const el = $("#acc"); if (!el) return;
+    if (error) { el.innerHTML = `<p class="note">${h(error.message)}</p>`; return; }
+    const ROLES = ["doctor", "eir", "accountant", "ca", "analyst", "admin", "reader"];
+    el.innerHTML = `<div class="card"><table><thead><tr><th>Username</th><th>Name</th><th>Role</th><th></th></tr></thead><tbody>
+      ${rows.map(r => `<tr><td>${h(r.username)}</td><td>${h(r.full_name)}</td>
+        <td>${sel("role_" + r.id, ROLES.map(v => ({ v, l: v })), r.role, `onchange="setRole('${r.id}',this.value)" ${r.id === me.id ? "disabled" : ""}`)}</td>
+        <td class="actions"><button onclick="resetPw('${r.id}','${h(r.username)}')">Set password</button></td></tr>`).join("")}
+    </tbody></table></div>
+    <p class="note">New people are added from the database for now; ask for one and it takes a minute.</p>`;
+  }
+  window.setRole = async (id, role) => { const { error } = await sb.from("profiles").update({ role }).eq("id", id); if (error) alert(error.message); else await save(`Role changed for user ${id.slice(0, 8)} to ${role}`); };
+  window.resetPw = async (id, username) => {
+    const p = prompt(`New password for ${username} (at least 8 characters):`); if (p === null) return;
+    const { error } = await sb.rpc("admin_set_password", { target: id, new_password: p });
+    alert(error ? "Could not set password: " + error.message : `Password set for ${username}.`);
+  };
+  // ---------- router
+  const NAV = [["requests", "Requests"], ["payments", "Payments"], ["due", "Due"], ["vendors", "Vendors"], ["cashflow", "Cash Flow"], ["reports", "Reports"], ["access", "Access"]];
+  window.go = (page, q = {}) => { location.hash = page + (Object.keys(q).length ? "?" + new URLSearchParams(q) : ""); };
+  function route() {
+    if (!db) return;
+    const [page, qs] = (location.hash.slice(1) || "requests").split("?"); const q = Object.fromEntries(new URLSearchParams(qs || ""));
+    $("nav .links").innerHTML = NAV.filter(([k]) => k !== "access" || isAdmin()).map(([k, l]) => `<a href="#${k}" class="${k === page ? "active" : ""}">${l}</a>`).join("");
+    $("nav .who").innerHTML = `${h(who())}<br><span class="note">${h(me ? me.role : "")}</span><div class="whobtns"><button onclick="changePassword()">Password</button><button onclick="doLogout()">Sign out</button></div>`;
+    $("#page").innerHTML = (pages[page] || pages.requests)(q);
+    if (page === "access") renderAccess();
+    $("main").scrollTo(0, 0);
+  }
+  window.toggleSide = () => { const c = $(".shell").classList.toggle("collapsed"); localStorage.setItem("aayul-side", c ? "1" : "0"); };
+  if (localStorage.getItem("aayul-side") === "1") $(".shell").classList.add("collapsed");
+  window.addEventListener("hashchange", route);
+  window.addEventListener("keydown", e => { if (e.key === "Escape") close(); });
+  boot();
+})();
