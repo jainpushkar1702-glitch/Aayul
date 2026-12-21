@@ -111,6 +111,8 @@
     const rows = db.requests.filter(r => r.forMonth === month).sort((a, b) => a.reqNo.localeCompare(b.reqNo));
     const active = rows.filter(r => r.status === "Active");
     const sumNet = active.reduce((s, r) => s + net(r, chosen(r)), 0);
+    const firstOf = {}; rows.forEach(r => { if (r.poId && !(r.poId in firstOf)) firstOf[r.poId] = r.reqNo; });   // PO value shown once, on its first item
+    const poTotal = Object.keys(firstOf).reduce((s, id) => s + Number((po(id) || {}).value || 0), 0);
     return `<h1>Requests · ${mlabel(month)}</h1>
     <div class="bar">
       <label>For month ${sel("m", [...new Set([...months, month, ...monthOpts().slice(0, 14).map(o => o.v)])].sort().map(v => ({ v, l: mlabel(v) })), month, 'onchange="go(\'requests\',{m:this.value})"')}</label>
@@ -124,9 +126,9 @@
       <td>${r.purpose ? h(r.purpose) : '<span class="note">missing</span>'}</td>
       <td>${r.quotes.map((x, i) => `<div ${i === r.chosen ? 'style="font-weight:bold"' : ""}>${i + 1}. ${h((vendor(x.vendorId) || {}).name)} · ${h(x.brand)} · ₹${inr(x.list)} · ${Number(x.disc || 0)}% · ₹${inr(net(r, x))}</div>`).join("")}</td>
       <td>${c ? h((vendor(c.vendorId) || {}).name) + '<br><span class="note">' + h(c.brand) + "</span>" : ""}</td>
-      <td class="n">${inr(net(r, c))}</td><td>${p ? h(p.poNo) : ""}</td><td>${p ? dmy(p.date) : ""}</td><td class="n">${p ? inr(p.value) : ""}</td><td>${dmy(r.receivedOn)}</td></tr>`; }).join("")}
-      <tr class="total"><td colspan="9">Active items</td><td class="n">${inr(sumNet)}</td><td colspan="4"></td></tr></tbody></table>
-    <p class="note">Order value incl GST repeats on every item of the same PO, so it is not totalled here. See Payments for PO totals.</p>`;
+      <td class="n">${inr(net(r, c))}</td><td>${p ? h(p.poNo) : ""}</td><td>${p ? dmy(p.date) : ""}</td><td class="n">${p ? (firstOf[p.id] === r.reqNo ? inr(p.value) : `<span class="note">same PO as ${h(firstOf[p.id])}</span>`) : ""}</td><td>${dmy(r.receivedOn)}</td></tr>`; }).join("")}
+      <tr class="total"><td colspan="9">Active items</td><td class="n">${inr(sumNet)}</td><td colspan="2">POs this month, each counted once</td><td class="n">${inr(poTotal)}</td><td></td></tr></tbody></table>
+    <p class="note">One PO can cover several items. Its order value is shown on the first item only, so the column adds up without double counting.</p>`;
   };
 
   window.setStatus = (id, s) => { const r = db.requests.find(r => r.id === id); r.status = s; save(`${r.reqNo} set ${s}`); route(); };
@@ -369,7 +371,8 @@
     const from = $("#r_from").value, to = $("#r_to").value; const inRange = (d) => (!from || d >= from) && (!to || d <= to);
     const monthIn = (ym) => inRange(ym + "-15");
     const wb = XLSX.utils.book_new();
-    const reqs = db.requests.filter(r => monthIn(r.forMonth)).sort((a, b) => a.reqNo.localeCompare(b.reqNo)).map(r => { const c = chosen(r); const p = po(r.poId); const o = { "Req no": r.reqNo, Status: r.status, "For month": mlabel(r.forMonth), "Sub-category": r.subcat, "Broad category": cat(r.subcat), Item: r.item, Qty: r.qty, Purpose: r.purpose }; r.quotes.forEach((x, i) => { o[`Vendor ${i + 1}`] = (vendor(x.vendorId) || {}).name || ""; o[`Brand ${i + 1}`] = x.brand; o[`List ${i + 1}`] = x.list; o[`Disc % ${i + 1}`] = x.disc; o[`Net ${i + 1}`] = net(r, x); }); Object.assign(o, { "Chosen vendor": c ? (vendor(c.vendorId) || {}).name : "", "Chosen brand": c ? c.brand : "", "Chosen net": net(r, c), "Why this one": r.why, "PO no": p ? p.poNo : "", "PO date": p ? p.date : "", "Order value incl GST": p ? p.value : "", "Received on": r.receivedOn }); return o; });
+    const seenPo = new Set();
+    const reqs = db.requests.filter(r => monthIn(r.forMonth)).sort((a, b) => a.reqNo.localeCompare(b.reqNo)).map(r => { const c = chosen(r); const p = po(r.poId); const firstPo = p && !seenPo.has(p.id); if (p) seenPo.add(p.id); const o = { "Req no": r.reqNo, Status: r.status, "For month": mlabel(r.forMonth), "Sub-category": r.subcat, "Broad category": cat(r.subcat), Item: r.item, Qty: r.qty, Purpose: r.purpose }; r.quotes.forEach((x, i) => { o[`Vendor ${i + 1}`] = (vendor(x.vendorId) || {}).name || ""; o[`Brand ${i + 1}`] = x.brand; o[`List ${i + 1}`] = x.list; o[`Disc % ${i + 1}`] = x.disc; o[`Net ${i + 1}`] = net(r, x); }); Object.assign(o, { "Chosen vendor": c ? (vendor(c.vendorId) || {}).name : "", "Chosen brand": c ? c.brand : "", "Chosen net": net(r, c), "Why this one": r.why, "PO no": p ? p.poNo : "", "PO date": p ? p.date : "", "Order value incl GST": p ? (firstPo ? p.value : "same PO as above") : "", "Received on": r.receivedOn }); return o; });
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(reqs), "Requests");
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(db.paymentsIn.filter(p => inRange(p.date)).map(p => ({ Date: p.date, "Received from": p.from, Amount: p.amount, Mode: p.mode, "Bank reference": p.ref, Note: p.note }))), "Funds received");
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(db.paymentsOut.filter(p => inRange(p.date)).map(p => ({ Date: p.date, "Paid to": p.paidTo, Amount: p.amount, Mode: p.mode, "Bank reference": p.ref, Note: p.note, "PO no": (po(p.poId) || {}).poNo || "", "Broad category": p.category }))), "Paid out");
