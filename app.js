@@ -437,7 +437,7 @@
     if (!db) return;
     const [page, qs] = (location.hash.slice(1) || "requests").split("?"); const q = Object.fromEntries(new URLSearchParams(qs || ""));
     $("nav .links").innerHTML = NAV.filter(([k]) => k !== "access" || isAdmin()).map(([k, l]) => `<a href="#${k}" class="${k === page ? "active" : ""}">${l}</a>`).join("");
-    $("nav .who").innerHTML = `${h(who())}<br><span class="note">${h(me ? me.role : "")}</span><div class="whobtns"><a href="#" class="pwlink" onclick="changePassword();return false">Password</a><button onclick="doLogout()">Sign out</button></div>`;
+    $("nav .who").innerHTML = `${h(who())}<br><span class="note">${h(me ? me.role : "")}</span><div class="whobtns"><a href="#" class="pwlink" onclick="changePassword();return false">Password</a><a href="#" class="pwlink" onclick="doLogout();return false">Sign out</a></div>`;
     $("#page").innerHTML = (pages[page] || pages.requests)(q);
     if (page === "access") renderAccess();
     $("main").scrollTo(0, 0);
