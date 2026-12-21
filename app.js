@@ -392,7 +392,6 @@
   pages.access = () => {
     if (!isAdmin()) return `<h1>Access</h1><p class="note">Admin only.</p>`;
     return `<h1>Access</h1>
-    <p class="note">Who can sign in and what they may do. Readers see everything but cannot change anything. Password resets are done here, since there are no email accounts.</p>
     <div class="bar"><button class="primary" onclick="addUser()">+ Add person</button></div>
     <div id="acc"><p class="note">Loading…</p></div>`;
   };
