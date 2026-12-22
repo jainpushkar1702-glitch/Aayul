@@ -107,13 +107,17 @@
 
   // ---------- pages
   const pages = {};
+  // search box: re-renders the page with q.s; keeps the cursor in the box after each keystroke
+  const sbox = (page, q, ph) => { if ((q.s || "").trim()) setTimeout(() => { const i = document.getElementById("rq"); if (i && document.activeElement !== i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }, 0);
+    const keep = Object.entries(q).filter(([k]) => k !== "s").map(([k, v]) => `${k}:'${h(v)}'`).join(",");
+    return `<input id="rq" type="search" value="${h(q.s || "")}" placeholder="${ph}" oninput="go('${page}',{${keep}${keep ? "," : ""}s:this.value})" style="width:220px">`; };
+  const hits = (term, ...vals) => vals.some(v => String(v ?? "").toLowerCase().includes(term));
   pages.requests = (q) => {
     const months = [...new Set(db.requests.map(r => r.forMonth))].sort();
     const month = q.m || months[months.length - 1] || "2026-12";
     const term = (q.s || "").trim().toLowerCase();
-    const hit = (r) => { const p = po(r.poId); return [r.item, r.reqNo, r.subcat, p && p.poNo, ...r.quotes.map(x => x.brand)].some(v => (v || "").toLowerCase().includes(term)); };
+    const hit = (r) => { const p = po(r.poId); return hits(term, r.item, r.reqNo, r.subcat, p && p.poNo, ...r.quotes.map(x => x.brand)); };
     const rows = db.requests.filter(r => term ? hit(r) : r.forMonth === month).sort((a, b) => a.reqNo.localeCompare(b.reqNo));
-    if (term) setTimeout(() => { const i = document.getElementById("rq"); if (i && document.activeElement !== i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }, 0);
     const active = rows.filter(r => r.status === "Active");
     const sumNet = active.reduce((s, r) => s + net(r, chosen(r)), 0);
     // group items under their PO: groups keep the order of their first item; items without a PO stand alone
@@ -131,7 +135,7 @@
     return `<h1>Requests · ${term ? "search" : mlabel(month)}</h1>
     <div class="bar">
       <label>For month ${sel("m", [...new Set([...months, month, ...monthOpts().slice(0, 14).map(o => o.v)])].sort().map(v => ({ v, l: mlabel(v) })), month, 'onchange="go(\'requests\',{m:this.value})"')}</label>
-      <input id="rq" type="search" value="${h(q.s || "")}" placeholder="Search PO or item" oninput="go('requests',{m:'${month}',s:this.value})" style="width:220px">
+      ${sbox("requests", { m: month, s: q.s }, "Search PO or item")}
       <span class="note">${term ? `${rows.length} matching across all months` : `${active.length} active items · chosen net ₹${inr(sumNet)}`}</span>
       ${w ? `<button class="primary" onclick="editRequest(null,'${month}')">+ New request</button>` : ""}
     </div>
@@ -237,15 +241,17 @@
       (fd) => { if (!id) { if (db.pos.some(x => x.poNo === fd.get("poNo").trim())) { alert("That PO number already exists."); return false; } p.id = nid(); db.pos.push(p); } Object.assign(p, { poNo: fd.get("poNo").trim(), vendorId: Number(fd.get("vendorId")), date: fd.get("date"), value: Number(fd.get("value")), gstRate: Number(fd.get("gstRate") === "" ? 5 : fd.get("gstRate")), gstIncl: fd.get("gstIncl") !== "0", tranches: [0, 1, 2].map(i => ({ pct: Number(fd.get(`t${i}_pct`) || 0), date: fd.get(`t${i}_date`) })).filter(x => x.pct > 0) }); save(`PO ${p.poNo} ${id ? "edited" : "added"}`); route(); });
   };
 
-  pages.vendors = () => {
+  pages.vendors = (q = {}) => {
     const w = canWrite();
+    const term = (q.s || "").trim().toLowerCase();
+    const vlist = db.vendors.filter(v => !term || hits(term, v.name, v.gstin, v.contact, v.notes));
     const credit = (c) => paidOnPo(c.poId) - Number(c.kept || 0);
     const bal = db.vendors.map(v => { const cs = db.credits.filter(c => c.vendorId === v.id); const s = (st) => cs.filter(c => c.status === st).reduce((a, c) => a + credit(c), 0); return { v, open: s("Open"), adj: s("Adjusted"), ref: s("Refunded"), tot: cs.reduce((a, c) => a + credit(c), 0) }; });
     return `<h1>Vendors</h1>
-    <div class="bar">${w ? '<button class="primary" onclick="editVendor(null)">+ Add vendor</button>' : ""}</div>
+    <div class="bar">${sbox("vendors", q, "Search vendor")}${term ? `<span class="note">${vlist.length} matching</span>` : ""}${w ? '<button class="primary" onclick="editVendor(null)">+ Add vendor</button>' : ""}</div>
     <h2>A. Vendor list</h2>
     <table><thead><tr><th></th><th>Vendor</th><th>GSTIN</th><th>Contact</th><th>Notes</th><th class="n">POs</th><th class="n">Paid to date</th></tr></thead><tbody>
-    ${db.vendors.map(v => `<tr><td class="actions">${w ? `<button onclick="editVendor(${v.id})">Edit</button>` : ""}</td><td>${h(v.name)}</td><td>${h(v.gstin)}</td><td>${h(v.contact)}</td><td>${h(v.notes)}</td><td class="n">${db.pos.filter(p => p.vendorId === v.id).length}</td><td class="n">${inr(db.paymentsOut.filter(p => p.vendorId === v.id).reduce((s, p) => s + Number(p.amount), 0))}</td></tr>`).join("")}</tbody></table>
+    ${vlist.map(v => `<tr><td class="actions">${w ? `<button onclick="editVendor(${v.id})">Edit</button>` : ""}</td><td>${h(v.name)}</td><td>${h(v.gstin)}</td><td>${h(v.contact)}</td><td>${h(v.notes)}</td><td class="n">${db.pos.filter(p => p.vendorId === v.id).length}</td><td class="n">${inr(db.paymentsOut.filter(p => p.vendorId === v.id).reduce((s, p) => s + Number(p.amount), 0))}</td></tr>`).join("")}</tbody></table>
     <h2>B. Credit ledger ${w ? '<button onclick="editCredit(null)">+ Record credit</button>' : ""}</h2>
     <table><thead><tr><th></th><th>Date</th><th>Vendor</th><th>Against PO</th><th class="n">Paid on this PO</th><th class="n">Kept by vendor</th><th class="n">Credit</th><th>Reason</th><th>Status</th><th>Adjusted against</th><th>Adjusted on</th></tr></thead><tbody>
     ${db.credits.length ? "" : '<tr><td colspan="11" class="note">No credits recorded</td></tr>'}
@@ -566,9 +572,10 @@
     route();
   };
 
-  pages.deliveries = () => {
+  pages.deliveries = (q = {}) => {
     const w = canWrite();
-    const rows = db.requests.filter(r => r.status !== "Cancelled" && r.poId)
+    const term = (q.s || "").trim().toLowerCase();
+    const rows = db.requests.filter(r => r.status !== "Cancelled" && r.poId && (!term || hits(term, r.item, r.reqNo, (po(r.poId) || {}).poNo, (vendor((chosen(r) || {}).vendorId) || {}).name, (chosen(r) || {}).brand)))
       .sort((a, b) => (a.expectedOn || "9999") .localeCompare(b.expectedOn || "9999") || a.reqNo.localeCompare(b.reqNo));
     const open = rows.filter(r => dstat(r) !== "Received");
     const late = rows.filter(dlate);
@@ -585,6 +592,7 @@
       <td>${sel2(r)}</td><td>${dmy(r.receivedOn)}</td>
       ${docCell("challan", "req", r.id)}</tr>`; };
     return `<h1>Deliveries</h1>
+    <div class="bar">${sbox("deliveries", q, "Search PO, item or vendor")}${term ? `<span class="note">${rows.length} matching</span>` : ""}</div>
     <div class="kpis"><div class="kpi"><div class="l">Still to arrive</div><div class="v">${open.length}</div></div><div class="kpi${late.length ? " warn" : ""}"><div class="l">Overdue</div><div class="v">${late.length}</div></div><div class="kpi"><div class="l">Received</div><div class="v">${rows.length - open.length}</div></div></div>
     <table><thead><tr><th>Req no</th><th>PO no</th><th>Vendor</th><th>Item</th><th class="n">Qty</th><th class="n">Received</th><th>Expected</th><th>Status</th><th>Received on</th><th>Challan</th></tr></thead>
     <tbody>${rows.map(row).join("") || '<tr><td colspan="10" class="note">Nothing ordered yet.</td></tr>'}</tbody></table>`;
