@@ -136,7 +136,7 @@
 
   window.setStatus = (id, s) => { const r = db.requests.find(r => r.id === id); r.status = s; save(`${r.reqNo} set ${s}`); route(); };
   window.editRequest = (id, month) => {
-    const r = id ? db.requests.find(r => r.id === id) : { status: "Active", forMonth: month, subcat: "", item: "", qty: 1, purpose: "", quotes: [{}], chosen: 0, why: "", poId: "", receivedOn: "" };
+    const r = id ? db.requests.find(r => r.id === id) : { status: "Active", forMonth: month, subcat: "", item: "", qty: 1, purpose: "", quotes: [{}], chosen: 0, why: "", poId: "", receivedOn: "", delivery: "", expectedOn: "", qtyRecd: "", hsn: "", gst: 5 };
     const qrow = (x, i) => `<tr><td>${i + 1}.</td><td>${sel("q_vendor", vendorOpts(), x.vendorId, "required")}</td><td>${inp("q_brand", x.brand, 'placeholder="Brand"')}</td><td>${inp("q_cat", x.catNo)}</td><td>${inp("q_list", x.list, 'type="number" step="any" required')}</td><td>${inp("q_disc", x.disc ?? 0, 'type="number" step="any" style="width:60px"')}</td><td style="text-align:center"><input type="radio" name="chosen" value="${i}" ${i === (r.chosen || 0) ? "checked" : ""}></td><td><button type="button" onclick="this.closest('tr').remove()" title="Remove">×</button></td></tr>`;
     modal(id ? `${r.reqNo} · ${r.item}` : "New request", `
       <fieldset><legend>Requested by Aayul</legend><div class="grid">
@@ -144,6 +144,8 @@
         ${lab("For month", sel("forMonth", monthOpts(), r.forMonth))}
         ${lab("Sub-category", sel("subcat", [{ v: "", l: "pick" }, ...db.subcategories.map(s => ({ v: s.name, l: s.name }))], r.subcat, "required"))}
         ${lab("Qty", inp("qty", r.qty, 'type="number" step="any" required'))}
+        ${lab("HSN / SAC", inp("hsn", r.hsn, 'placeholder="e.g. 3822"'))}
+        ${lab("GST %", sel("gst", [0, 5, 12, 18, 28].map(v => ({ v, l: v + "%" })), r.gst === undefined || r.gst === "" ? 5 : r.gst))}
         ${lab("Item", inp("item", r.item, 'required placeholder="Name, pack size, grade"'), "w2")}
         ${lab("Purpose", inp("purpose", r.purpose, 'placeholder="What experiment or step this is for"'), "w2")}
       </div></fieldset>
@@ -155,6 +157,9 @@
       </fieldset>
       <fieldset><legend>Order and delivery</legend><div class="grid">
         ${lab("Existing PO", sel("poId", poOpts(), r.poId))}
+        ${lab("Expected on", inp("expectedOn", r.expectedOn, 'type="date"'))}
+        ${lab("Delivery status", sel("delivery", DSTAT.map(v => ({ v, l: v })), r.delivery || ""))}
+        ${lab("Qty received", inp("qtyRecd", r.qtyRecd, 'type="number" step="any"'))}
         ${lab("Received on", inp("receivedOn", r.receivedOn, 'type="date"'))}
       </div>
       <details><summary>Or raise a new PO for this item</summary><div class="grid">
@@ -175,7 +180,7 @@
         }
         const forMonth = fd.get("forMonth");
         if (!id) { const pre = mlabel(forMonth).slice(0, 3).toUpperCase(); const n = db.requests.filter(x => x.reqNo.startsWith(pre + "-")).reduce((m, x) => Math.max(m, Number(x.reqNo.split("-")[1]) || 0), 0) + 1; r.id = nid(); r.reqNo = `${pre}-${String(n).padStart(2, "0")}`; db.requests.push(r); }
-        Object.assign(r, { status: fd.get("status"), forMonth, subcat: fd.get("subcat"), item: fd.get("item").trim(), qty: Number(fd.get("qty")), purpose: fd.get("purpose").trim(), quotes: qs, chosen: chIdx, why: fd.get("why").trim(), poId, receivedOn: fd.get("receivedOn") });
+        Object.assign(r, { status: fd.get("status"), forMonth, subcat: fd.get("subcat"), item: fd.get("item").trim(), qty: Number(fd.get("qty")), hsn: fd.get("hsn").trim(), gst: Number(fd.get("gst")), expectedOn: fd.get("expectedOn"), delivery: fd.get("delivery"), qtyRecd: fd.get("qtyRecd"), purpose: fd.get("purpose").trim(), quotes: qs, chosen: chIdx, why: fd.get("why").trim(), poId, receivedOn: fd.get("receivedOn") });
         save(`${id ? "Edited" : "Added"} ${r.reqNo}`); go("requests", { m: forMonth });
       }, true);
   };
@@ -376,12 +381,13 @@
     const seenPo = new Set();
     const sorted = db.requests.filter(r => monthIn(r.forMonth)).sort((a, b) => a.reqNo.localeCompare(b.reqNo));
     const grouped = []; const gp = {}; sorted.forEach(r => { if (r.poId && gp[r.poId]) gp[r.poId].push(r); else { const g = [r]; if (r.poId) gp[r.poId] = g; grouped.push(g); } });
-    const reqs = grouped.flat().map(r => { const c = chosen(r); const p = po(r.poId); const firstPo = p && !seenPo.has(p.id); if (p) seenPo.add(p.id); const o = { "PO no": p && firstPo ? p.poNo : "", "PO date": p && firstPo ? p.date : "", "Order value incl GST": p && firstPo ? p.value : "", "Req no": r.reqNo, Status: r.status, "For month": mlabel(r.forMonth), "Sub-category": r.subcat, "Broad category": cat(r.subcat), Item: r.item, Qty: r.qty, Purpose: r.purpose }; r.quotes.forEach((x, i) => { o[`Vendor ${i + 1}`] = (vendor(x.vendorId) || {}).name || ""; o[`Brand ${i + 1}`] = x.brand; o[`List ${i + 1}`] = x.list; o[`Disc % ${i + 1}`] = x.disc; o[`Net ${i + 1}`] = net(r, x); }); Object.assign(o, { "Chosen vendor": c ? (vendor(c.vendorId) || {}).name : "", "Chosen brand": c ? c.brand : "", "Chosen net": net(r, c), "Why this one": r.why, "Received on": r.receivedOn }); return o; });
+    const reqs = grouped.flat().map(r => { const c = chosen(r); const p = po(r.poId); const firstPo = p && !seenPo.has(p.id); if (p) seenPo.add(p.id); const o = { "PO no": p && firstPo ? p.poNo : "", "PO date": p && firstPo ? p.date : "", "Order value incl GST": p && firstPo ? p.value : "", "Req no": r.reqNo, Status: r.status, "For month": mlabel(r.forMonth), "Sub-category": r.subcat, "Broad category": cat(r.subcat), Item: r.item, Qty: r.qty, "HSN / SAC": r.hsn || "", "GST %": r.gst === undefined || r.gst === "" ? "" : r.gst, Purpose: r.purpose }; r.quotes.forEach((x, i) => { o[`Vendor ${i + 1}`] = (vendor(x.vendorId) || {}).name || ""; o[`Brand ${i + 1}`] = x.brand; o[`List ${i + 1}`] = x.list; o[`Disc % ${i + 1}`] = x.disc; o[`Net ${i + 1}`] = net(r, x); }); Object.assign(o, { "Chosen vendor": c ? (vendor(c.vendorId) || {}).name : "", "Chosen brand": c ? c.brand : "", "Chosen net": net(r, c), "Why this one": r.why, "Expected on": r.expectedOn || "", "Delivery status": dstat(r), "Qty received": r.qtyRecd ?? "", "Received on": r.receivedOn }); return o; });
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(reqs), "Requests");
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(db.paymentsIn.filter(p => inRange(p.date)).map(p => ({ Date: p.date, "Received from": p.from, Amount: p.amount, Mode: p.mode, "Bank reference": p.ref, Note: p.note }))), "Funds received");
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(db.paymentsOut.filter(p => inRange(p.date)).map(p => ({ Date: p.date, "Paid to": p.paidTo, Amount: p.amount, Mode: p.mode, "Bank reference": p.ref, Note: p.note, "PO no": (po(p.poId) || {}).poNo || "", "Broad category": p.category }))), "Paid out");
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(db.pos.filter(p => inRange(p.date)).map(p => ({ "PO no": p.poNo, Vendor: (vendor(p.vendorId) || {}).name, "PO date": p.date, "Order value incl GST": p.value, Tranches: (p.tranches || []).map(t => `${t.pct}% by ${t.date}`).join("; "), Paid: paidOnPo(p.id), Balance: p.value - paidOnPo(p.id) }))), "Purchase orders");
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(db.credits.filter(c => inRange(c.date)).map(c => ({ Date: c.date, Vendor: (vendor(c.vendorId) || {}).name, "Against PO": (po(c.poId) || {}).poNo, "Paid on this PO": paidOnPo(c.poId), "Kept by vendor": c.kept, Credit: paidOnPo(c.poId) - Number(c.kept || 0), Reason: c.reason, Status: c.status, "Adjusted against": (po(c.adjPoId) || {}).poNo || "", "Adjusted on": c.adjOn }))), "Vendor credits");
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet((db.docs || []).map(d => ({ Kind: (DOC_KINDS[d.kind] || {}).label || d.kind, "PO no": d.po ? (po(d.po) || {}).poNo || "" : "", "Req no": d.req ? (db.requests.find(r => r.id === d.req) || {}).reqNo || "" : "", File: d.name, "Size KB": Math.round(d.size / 1024), "Uploaded by": d.by, "Uploaded on": (d.at || "").slice(0, 10) }))), "Documents");
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(dueRows().filter(r => !r.date || inRange(r.date)).map(r => ({ "Due date": r.date, "PO no": r.po.poNo, Vendor: (vendor(r.po.vendorId) || {}).name, Tranche: `${r.seq} of ${r.po.tranches.length}`, "%": r.pct, "Order value incl GST": r.po.value, "Tranche amount": r.amt, "Already paid on it": r.covered, "Still to pay": r.open }))), "Due");
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet((db.scheduled || []).filter(x => inRange(x.date)).map(x => ({ "Due date": x.date, Payee: x.payee, Amount: x.amount, "Broad category": x.category, Note: x.note, Status: openScheduled().some(o => o.id === x.id) ? "Unpaid" : "Paid" }))), "Scheduled");
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(cashRows(from, to)), "Cash Flow");
@@ -432,7 +438,7 @@
     alert(error ? "Could not set password: " + error.message : `Password set for ${username}.`);
   };
   // ---------- router
-  const NAV = [["requests", "Requests"], ["payments", "Payments"], ["due", "Due"], ["vendors", "Vendors"], ["cashflow", "Cash Flow"], ["reports", "Reports"], ["access", "Access"]];
+  const NAV = [["requests", "Requests"], ["payments", "Payments"], ["due", "Due"], ["deliveries", "Deliveries"], ["docs", "Documents"], ["vendors", "Vendors"], ["cashflow", "Cash Flow"], ["reports", "Reports"], ["access", "Access"]];
   window.go = (page, q = {}) => { location.hash = page + (Object.keys(q).length ? "?" + new URLSearchParams(q) : ""); };
   function route() {
     if (!db) return;
@@ -443,6 +449,141 @@
     if (page === "access") renderAccess();
     $("main").scrollTo(0, 0);
   }
+
+  /* ---------- DOCUMENTS ----------
+     Files live in the Supabase "docs" bucket, private, 15 MB each.
+     db.docs holds one record per file: { id, kind, po, req, name, path, size, by, at } */
+  const DOC_KINDS = {
+    quotation: { label: "Quotation", on: "req", many: true },
+    po:        { label: "PO",        on: "po",  many: false },
+    proforma:  { label: "Proforma",  on: "po",  many: true },
+    receipt:   { label: "Receipt",   on: "po",  many: true },
+    invoice:   { label: "Tax invoice", on: "po", many: true },
+    challan:   { label: "Challan",   on: "req", many: true }
+  };
+  const flash = (t) => { const el = $("#saved"); if (el) el.textContent = t; };
+  const docsFor = (kind, key, id) => (db.docs || []).filter(d => d.kind === kind && d[key] === id);
+  const safeName = (s) => String(s).replace(/[^A-Za-z0-9. _-]/g, "_").slice(-80);
+
+  window.pickDoc = (kind, key, id) => {
+    if (!canWrite()) return;
+    const inp = document.createElement("input");
+    inp.type = "file";
+    inp.accept = ".pdf,.jpg,.jpeg,.png,.webp,.heic,.xlsx,.xls,.docx,.doc";
+    if (DOC_KINDS[kind].many) inp.multiple = true;
+    inp.onchange = async () => {
+      const files = [...inp.files];
+      if (!files.length) return;
+      for (const f of files) {
+        if (f.size > 15 * 1024 * 1024) { alert(`${f.name} is larger than 15 MB. Compress it and try again.`); continue; }
+        const path = `${kind}/${id}/${Date.now()}-${Math.random().toString(36).slice(2, 7)}-${safeName(f.name)}`;
+        flash(`Uploading ${f.name}…`);
+        const { error } = await sb.storage.from("docs").upload(path, f, { cacheControl: "3600", upsert: false });
+        if (error) { alert(`Could not upload ${f.name}: ${error.message}`); continue; }
+        db.docs = db.docs || [];
+        if (!DOC_KINDS[kind].many) {
+          const old = docsFor(kind, key, id);
+          for (const o of old) { await sb.storage.from("docs").remove([o.path]); db.docs = db.docs.filter(x => x.id !== o.id); }
+        }
+        db.docs.push({ id: nid(), kind, [key]: id, name: f.name, path, size: f.size, by: who(), at: new Date().toISOString() });
+      }
+      await save(`${files.length} ${DOC_KINDS[kind].label.toLowerCase()} file${files.length > 1 ? "s" : ""} uploaded`);
+      route();
+    };
+    inp.click();
+  };
+
+  window.openDoc = async (id) => {
+    const d = (db.docs || []).find(x => x.id === id);
+    if (!d) return;
+    const { data, error } = await sb.storage.from("docs").createSignedUrl(d.path, 120);
+    if (error) { alert(`Could not open ${d.name}: ${error.message}`); return; }
+    window.open(data.signedUrl, "_blank");
+  };
+
+  window.delDoc = async (id) => {
+    const d = (db.docs || []).find(x => x.id === id);
+    if (!d || !canWrite()) return;
+    if (!confirm(`Remove ${d.name}? This deletes the file.`)) return;
+    await sb.storage.from("docs").remove([d.path]);
+    db.docs = db.docs.filter(x => x.id !== id);
+    await save(`Removed ${d.name}`);
+    route();
+  };
+
+  const kb = (n) => n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB";
+  function docCell(kind, key, id) {
+    const w = canWrite();
+    const list = docsFor(kind, key, id);
+    const chips = list.map(d => `<span class="chip" title="${h(d.name)} · ${kb(d.size)} · ${h(d.by)}"><a href="#" onclick="openDoc(${d.id});return false">${h(d.name.length > 18 ? d.name.slice(0, 16) + "…" : d.name)}</a>${w ? `<button class="x" onclick="delDoc(${d.id})" title="Remove">×</button>` : ""}</span>`).join("");
+    const add = w && (DOC_KINDS[kind].many || !list.length)
+      ? `<button class="addf" onclick="pickDoc('${kind}','${key}',${id})" title="Upload ${DOC_KINDS[kind].label}">+</button>` : "";
+    return `<td class="dcell">${chips || (w ? "" : '<span class="note">—</span>')}${add}</td>`;
+  }
+
+  pages.docs = () => {
+    const w = canWrite();
+    const pos = [...db.pos].sort((a, b) => a.poNo.localeCompare(b.poNo));
+    const missing = pos.filter(p => !docsFor("invoice", "po", p.id).length).length;
+    return `<h1>Documents</h1>
+    <div class="kpis"><div class="kpi"><div class="l">Purchase orders</div><div class="v">${pos.length}</div></div><div class="kpi"><div class="l">Files stored</div><div class="v">${(db.docs || []).length}</div></div><div class="kpi${missing ? " warn" : ""}"><div class="l">No tax invoice yet</div><div class="v">${missing}</div></div></div>
+    <table><thead><tr><th>PO no</th><th>Vendor</th><th>PO date</th><th class="n">Order value</th>
+      <th>PO</th><th>Proforma</th><th>Payment receipts</th><th>Tax invoice</th></tr></thead><tbody>
+    ${pos.map(p => `<tr${docsFor("invoice", "po", p.id).length ? "" : ' class="noinv"'}>
+      <td><a href="#" class="polink" onclick="printPo(${p.id});return false">${h(p.poNo)}</a></td>
+      <td>${h((vendor(p.vendorId) || {}).name)}</td><td>${dmy(p.date)}</td><td class="n">${inr(p.value)}</td>
+      ${docCell("po", "po", p.id)}${docCell("proforma", "po", p.id)}${docCell("receipt", "po", p.id)}${docCell("invoice", "po", p.id)}
+    </tr>`).join("")}
+    ${pos.length ? "" : '<tr><td colspan="8" class="note">No purchase orders yet.</td></tr>'}
+    </tbody></table>
+    <h2 style="margin-top:26px">Quotations and delivery challans</h2>
+    <table><thead><tr><th>Req no</th><th>Item</th><th>Vendor</th><th>Quotations</th><th>Delivery challans</th></tr></thead><tbody>
+    ${db.requests.filter(r => r.status !== "Cancelled").sort((a, b) => a.reqNo.localeCompare(b.reqNo)).map(r => {
+      const c = chosen(r) || {};
+      return `<tr><td>${h(r.reqNo)}</td><td>${h(r.item)}</td><td>${h((vendor(c.vendorId) || {}).name || "")}</td>
+      ${docCell("quotation", "req", r.id)}${docCell("challan", "req", r.id)}</tr>`;
+    }).join("")}
+    </tbody></table>`;
+  };
+
+  /* ---------- DELIVERIES ---------- */
+  const DSTAT = ["Not ordered", "Ordered", "Dispatched", "Part received", "Received"];
+  const dstat = (r) => r.delivery || (r.receivedOn ? "Received" : (r.poId ? "Ordered" : "Not ordered"));
+  const dlate = (r) => { const s = dstat(r); return s !== "Received" && r.expectedOn && r.expectedOn < today(); };
+
+  window.setDelivery = async (id, field, val) => {
+    const r = db.requests.find(x => x.id === id); if (!r || !canWrite()) return;
+    r[field] = val;
+    if (field === "delivery" && val === "Received" && !r.receivedOn) r.receivedOn = today();
+    if (field === "delivery" && val !== "Received" && val !== "Part received") r.receivedOn = "";
+    await save(`${r.reqNo} delivery ${field === "delivery" ? val : field + " " + val}`);
+    route();
+  };
+
+  pages.deliveries = () => {
+    const w = canWrite();
+    const rows = db.requests.filter(r => r.status !== "Cancelled" && r.poId)
+      .sort((a, b) => (a.expectedOn || "9999") .localeCompare(b.expectedOn || "9999") || a.reqNo.localeCompare(b.reqNo));
+    const open = rows.filter(r => dstat(r) !== "Received");
+    const late = rows.filter(dlate);
+    const sel2 = (r) => w
+      ? `<select onchange="setDelivery(${r.id},'delivery',this.value)">${DSTAT.map(s => `<option${s === dstat(r) ? " selected" : ""}>${s}</option>`).join("")}</select>`
+      : h(dstat(r));
+    const row = (r) => { const c = chosen(r) || {}; const p = po(r.poId) || {};
+      return `<tr class="${dlate(r) ? "od" : ""}">
+      <td>${h(r.reqNo)}</td><td>${h(p.poNo || "")}</td><td>${h((vendor(c.vendorId) || {}).name || "")}</td>
+      <td>${h(r.item)}<div class="note">${h(c.brand || "")}</div></td>
+      <td class="n">${h(r.qty)}</td>
+      <td class="n">${w ? `<input type="number" step="any" style="width:68px" value="${h(r.qtyRecd ?? "")}" onchange="setDelivery(${r.id},'qtyRecd',this.value)">` : h(r.qtyRecd ?? "")}</td>
+      <td>${w ? `<input type="date" value="${h(r.expectedOn || "")}" onchange="setDelivery(${r.id},'expectedOn',this.value)">` : dmy(r.expectedOn)}</td>
+      <td>${sel2(r)}</td><td>${dmy(r.receivedOn)}</td>
+      ${docCell("challan", "req", r.id)}</tr>`; };
+    return `<h1>Deliveries</h1>
+    <div class="kpis"><div class="kpi"><div class="l">Still to arrive</div><div class="v">${open.length}</div></div><div class="kpi${late.length ? " warn" : ""}"><div class="l">Overdue</div><div class="v">${late.length}</div></div><div class="kpi"><div class="l">Received</div><div class="v">${rows.length - open.length}</div></div></div>
+    <table><thead><tr><th>Req no</th><th>PO no</th><th>Vendor</th><th>Item</th><th class="n">Qty</th><th class="n">Received</th><th>Expected</th><th>Status</th><th>Received on</th><th>Challan</th></tr></thead>
+    <tbody>${rows.map(row).join("") || '<tr><td colspan="10" class="note">Nothing ordered yet. Items appear here once a request has a PO.</td></tr>'}</tbody></table>
+    <p class="note">An item turns red when its expected date has passed and it has not been marked received.</p>`;
+  };
 
   /* ---------- LETTERHEAD ----------
      Carion Biomics letterhead, rebuilt from the Figma PDF.
@@ -498,28 +639,39 @@
     const vState = String(v.gstin || "").trim().slice(0, 2);
     const inter = vState && vState !== CO_STATE_CODE;
     const items = db.requests.filter(r => r.poId === p.id && r.status !== "Cancelled");
+    const r2 = (n) => Math.round(n * 100) / 100;
     const lines = items.map((r, i) => {
       const q = chosen(r) || {};
       const unit = (q.list === "" || q.list === null || q.list === undefined) ? 0 : Number(q.list) * (1 - Number(q.disc || 0) / 100);
-      return { n: i + 1, item: r.item, brand: q.brand || "", qty: r.qty, unit: Math.round(unit * 100) / 100, amt: net(r, q) };
+      const g = (r.gst === undefined || r.gst === "") ? rate : Number(r.gst);
+      return { n: i + 1, item: r.item, brand: q.brand || "", hsn: r.hsn || "", qty: r.qty, unit: r2(unit), amt: net(r, q), gst: g };
     });
-    let gross = lines.reduce((s, l) => s + l.amt, 0);
-    if (!lines.length) gross = Number(p.value || 0);
-    const taxable = incl ? Math.round((gross / (1 + rate / 100)) * 100) / 100 : gross;
-    const tax = Math.round((taxable * rate / 100) * 100) / 100;
-    const total = Math.round((taxable + tax) * 100) / 100;
-    const half = Math.round((tax / 2) * 100) / 100;
-    const row = (l) => `<tr><td class="c">${l.n}</td><td>${h(l.item)}${l.brand ? `<div class="sub">${h(l.brand)}</div>` : ""}</td><td></td><td class="c">${h(l.qty)}</td><td class="r">${inr(l.unit)}</td><td class="r">${inr(l.amt)}</td></tr>`;
-    const body = lines.length ? lines.map(row).join("") : `<tr><td class="c">1</td><td>As per purchase order</td><td></td><td class="c">1</td><td class="r">${inr(gross)}</td><td class="r">${inr(gross)}</td></tr>`;
-    const taxRows = inter
-      ? `<tr><td>IGST @ ${rate}%</td><td class="r">${inr(tax)}</td></tr>`
-      : `<tr><td>CGST @ ${rate / 2}%</td><td class="r">${inr(half)}</td></tr><tr><td>SGST @ ${rate / 2}%</td><td class="r">${inr(tax - half)}</td></tr>`;
+    let taxable, bands;
+    if (lines.length) {
+      taxable = r2(lines.reduce((s, l) => s + l.amt, 0));
+      const by = {};
+      lines.forEach(l => { by[l.gst] = r2((by[l.gst] || 0) + l.amt); });
+      bands = Object.keys(by).map(Number).sort((a, b) => a - b).map(g => ({ g, base: by[g], tax: r2(by[g] * g / 100) }));
+    } else {
+      const gross = Number(p.value || 0);
+      taxable = incl ? r2(gross / (1 + rate / 100)) : gross;
+      bands = [{ g: rate, base: taxable, tax: r2(taxable * rate / 100) }];
+    }
+    const tax = r2(bands.reduce((s, b) => s + b.tax, 0));
+    const total = r2(taxable + tax);
+    const on = (b) => bands.length > 1 ? ` <span class="on">on ${inr(b.base)}</span>` : "";
+    const row = (l) => `<tr><td class="c">${l.n}</td><td>${h(l.item)}${l.brand ? `<div class="sub">${h(l.brand)}</div>` : ""}</td><td class="c">${h(l.hsn)}</td><td class="c">${h(l.qty)}</td><td class="c">${l.gst}%</td><td class="r">${inr(l.unit)}</td><td class="r">${inr(l.amt)}</td></tr>`;
+    const body = lines.length ? lines.map(row).join("") : `<tr><td class="c">1</td><td>As per purchase order</td><td></td><td class="c">1</td><td class="c">${rate}%</td><td class="r">${inr(taxable)}</td><td class="r">${inr(taxable)}</td></tr>`;
+    const taxRows = bands.map(b => inter
+      ? `<tr><td>IGST @ ${b.g}%${on(b)}</td><td class="r">${inr(b.tax)}</td></tr>`
+      : `<tr><td>CGST @ ${b.g / 2}%${on(b)}</td><td class="r">${inr(r2(b.tax / 2))}</td></tr><tr><td>SGST @ ${b.g / 2}%${on(b)}</td><td class="r">${inr(r2(b.tax - r2(b.tax / 2)))}</td></tr>`
+    ).join("");
     const mismatch = lines.length && Math.abs(total - Number(p.value || 0)) > 1;
     const tr = (p.tranches || []).map((t) => `<div>${t.pct}% &nbsp;&middot;&nbsp; ${inr(Math.round(total * t.pct) / 100)} &nbsp;&middot;&nbsp; by ${dmy(t.date) || "date to be agreed"}</div>`).join("");
     return `<!doctype html><html><head><meta charset="utf-8"><title>PO ${h(p.poNo)}</title>
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&display=swap" rel="stylesheet">
-    <style>@page{size:A4;margin:0}*{box-sizing:border-box}body{font:11.5px/1.5 "DM Sans",Poppins,"Segoe UI",system-ui,sans-serif;color:#15181f;margin:0}.sheet{width:210mm;min-height:297mm;margin:0 auto;position:relative;background:#fff;padding:42mm 14mm 30mm}@media screen{body{background:#e9ebef;padding:26px 10px}.sheet{box-shadow:0 1px 4px rgba(0,0,0,.16)}}.lhead{position:absolute;top:13.6mm;left:14.1mm;right:14.2mm}.lrule{display:block;width:100%;height:3.63mm}.lrow{display:flex;justify-content:space-between;align-items:flex-start;margin-top:5.7mm}.llogo{width:48.4mm;display:block}.lco{text-align:right;font-size:10.2px;line-height:14px;color:#0d0d0d}.lco1{font-size:11.8px;font-weight:700;margin-bottom:1.5px}.lco b{font-weight:700}.lfoot{position:absolute;bottom:5.3mm;left:0;right:0}.lcorp{text-align:center;font-size:10.2px;color:#0d0d0d;margin-bottom:3.7mm}.lcorp b,.lbar b{font-weight:700}.lbar{background:#333;color:#fff;font-size:10.5px;height:10.5mm;display:flex;align-items:center;justify-content:center;gap:9px;-webkit-print-color-adjust:exact;print-color-adjust:exact}.lsep{color:#8d8d8d}h1{font-size:13px;letter-spacing:2.2px;text-transform:uppercase;text-align:center;margin:0 0 14px;font-weight:600}.meta{display:flex;justify-content:space-between;font-size:11.5px;margin-bottom:13px}.two{display:flex;gap:24px;margin-bottom:15px}.two > div{flex:1;border:1px solid #d9dde6;padding:8px 10px}.cap{font-size:9px;letter-spacing:1px;text-transform:uppercase;color:#71798c;margin-bottom:3px}.nm{font-weight:600}table{width:100%;border-collapse:collapse;font-size:11px}th{background:#f1f3f7;text-align:left;padding:6px 8px;border:1px solid #d9dde6;font-weight:600;font-size:9.5px;letter-spacing:.5px;text-transform:uppercase;-webkit-print-color-adjust:exact;print-color-adjust:exact}td{padding:6px 8px;border:1px solid #d9dde6;vertical-align:top}td.c{text-align:center}td.r{text-align:right}.sub{color:#71798c;font-size:10px;margin-top:1px}.tot{width:262px;margin-left:auto;margin-top:-1px}.tot td{border:none;border-bottom:1px solid #eceef3;padding:5px 8px}.tot tr:last-child td{border-bottom:none;border-top:1.4px solid #15181f;font-weight:600;font-size:12.5px;padding-top:7px}.words{margin-top:11px;font-size:11px}.words b,.sched b{font-weight:600}.sched{margin-top:16px;font-size:11px}.sign{margin-top:40px;text-align:right;font-size:11px}.sigline{display:block;border-top:1px solid #15181f;padding-top:5px;margin:46px 0 0 auto;width:196px;text-align:center}.ctl{position:fixed;top:12px;right:12px;display:flex;gap:8px;z-index:9}.ctl button{font:12px "DM Sans",system-ui;padding:8px 15px;border:1px solid #333;background:#333;color:#fff;border-radius:5px;cursor:pointer}.ctl button.g{background:#fff;color:#333}@media print{.noprint,.ctl{display:none!important}}.warn{background:#FFF8E8;border:1px solid #E8C97A;color:#6B4E0E;padding:8px 11px;border-radius:4px;font-size:11px;margin-bottom:14px}</style></head><body>
+    <style>@page{size:A4;margin:0}*{box-sizing:border-box}body{font:11.5px/1.5 "DM Sans",Poppins,"Segoe UI",system-ui,sans-serif;color:#15181f;margin:0}.sheet{width:210mm;min-height:297mm;margin:0 auto;position:relative;background:#fff;padding:42mm 14mm 30mm}@media screen{body{background:#e9ebef;padding:26px 10px}.sheet{box-shadow:0 1px 4px rgba(0,0,0,.16)}}.lhead{position:absolute;top:13.6mm;left:14.1mm;right:14.2mm}.lrule{display:block;width:100%;height:3.63mm}.lrow{display:flex;justify-content:space-between;align-items:flex-start;margin-top:5.7mm}.llogo{width:48.4mm;display:block}.lco{text-align:right;font-size:10.2px;line-height:14px;color:#0d0d0d}.lco1{font-size:11.8px;font-weight:700;margin-bottom:1.5px}.lco b{font-weight:700}.lfoot{position:absolute;bottom:5.3mm;left:0;right:0}.lcorp{text-align:center;font-size:10.2px;color:#0d0d0d;margin-bottom:3.7mm}.lcorp b,.lbar b{font-weight:700}.lbar{background:#333;color:#fff;font-size:10.5px;height:10.5mm;display:flex;align-items:center;justify-content:center;gap:9px;-webkit-print-color-adjust:exact;print-color-adjust:exact}.lsep{color:#8d8d8d}h1{font-size:13px;letter-spacing:2.2px;text-transform:uppercase;text-align:center;margin:0 0 14px;font-weight:600}.meta{display:flex;justify-content:space-between;font-size:11.5px;margin-bottom:13px}.two{display:flex;gap:24px;margin-bottom:15px}.two > div{flex:1;border:1px solid #d9dde6;padding:8px 10px}.cap{font-size:9px;letter-spacing:1px;text-transform:uppercase;color:#71798c;margin-bottom:3px}.nm{font-weight:600}table{width:100%;border-collapse:collapse;font-size:11px}th{background:#f1f3f7;text-align:left;padding:6px 8px;border:1px solid #d9dde6;font-weight:600;font-size:9.5px;letter-spacing:.5px;text-transform:uppercase;-webkit-print-color-adjust:exact;print-color-adjust:exact}td{padding:6px 8px;border:1px solid #d9dde6;vertical-align:top}td.c{text-align:center}td.r{text-align:right}.sub{color:#71798c;font-size:10px;margin-top:1px}.on{color:#8b92a3;font-size:9.5px;font-weight:400}.tot{width:262px;margin-left:auto;margin-top:-1px}.tot td{border:none;border-bottom:1px solid #eceef3;padding:5px 8px}.tot tr:last-child td{border-bottom:none;border-top:1.4px solid #15181f;font-weight:600;font-size:12.5px;padding-top:7px}.words{margin-top:11px;font-size:11px}.words b,.sched b{font-weight:600}.sched{margin-top:16px;font-size:11px}.sign{margin-top:40px;text-align:right;font-size:11px}.sigline{display:block;border-top:1px solid #15181f;padding-top:5px;margin:46px 0 0 auto;width:196px;text-align:center}.ctl{position:fixed;top:12px;right:12px;display:flex;gap:8px;z-index:9}.ctl button{font:12px "DM Sans",system-ui;padding:8px 15px;border:1px solid #333;background:#333;color:#fff;border-radius:5px;cursor:pointer}.ctl button.g{background:#fff;color:#333}@media print{.noprint,.ctl{display:none!important}}.warn{background:#FFF8E8;border:1px solid #E8C97A;color:#6B4E0E;padding:8px 11px;border-radius:4px;font-size:11px;margin-bottom:14px}</style></head><body>
     <div class="ctl noprint"><button onclick="window.print()">Save as PDF</button><button class="g" onclick="window.close()">Close</button></div>
     <div class="sheet">
     ${PO_HEAD}
@@ -530,7 +682,7 @@
       <div><div class="cap">Vendor</div><div class="nm">${h(v.name || "")}</div>${v.gstin ? `<div>GSTIN: ${h(v.gstin)}</div>` : ""}${v.contact ? `<div>${h(v.contact)}</div>` : ""}</div>
       <div><div class="cap">Bill and ship to</div><div class="nm">${CO_NAME}</div><div>Place of supply: ${CO_STATE_NAME} (${CO_STATE_CODE})</div></div>
     </div>
-    <table><thead><tr><th style="width:32px">#</th><th>Description</th><th style="width:72px">HSN / SAC</th><th style="width:44px">Qty</th><th style="width:86px">Rate</th><th style="width:96px">Amount</th></tr></thead><tbody>${body}</tbody></table>
+    <table><thead><tr><th style="width:28px">#</th><th>Description</th><th style="width:60px">HSN</th><th style="width:38px">Qty</th><th style="width:42px">GST</th><th style="width:80px">Rate</th><th style="width:92px">Amount</th></tr></thead><tbody>${body}</tbody></table>
     <table class="tot"><tr><td>Taxable value</td><td class="r">${inr(taxable)}</td></tr>${taxRows}<tr><td>Total</td><td class="r">${inr(total)}</td></tr></table>
     <div class="words"><b>Amount in words:</b> ${h(numWords(total))}</div>
     ${tr ? `<div class="sched"><b>Payment schedule</b>${tr}</div>` : ""}
