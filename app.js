@@ -445,7 +445,7 @@
   };
   // ---------- router
   const NAV = [["requests", "Requests"], ["payments", "Payments"], ["due", "Due"], ["deliveries", "Deliveries"], ["docs", "Documents"], ["vendors", "Vendors"], ["cashflow", "Cash Flow"], ["reports", "Reports"], ["access", "Access"]];
-  window.go = (page, q = {}) => { location.hash = page + (Object.keys(q).length ? "?" + new URLSearchParams(q) : ""); };
+  window.go = (page, q = {}) => { const hsh = page + (Object.keys(q).length ? "?" + new URLSearchParams(q) : ""); if (location.hash.slice(1) === hsh) route(); else location.hash = hsh; };
   function route() {
     if (!db) return;
     const [page, qs] = (location.hash.slice(1) || "requests").split("?"); const q = Object.fromEntries(new URLSearchParams(qs || ""));
