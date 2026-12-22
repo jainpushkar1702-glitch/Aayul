@@ -208,17 +208,17 @@
     return `<h1>Payments</h1>
     <div class="bar">${sbox("payments", q, "Search PO, vendor or reference")}${term ? `<span class="note">${pOut.length} payments out · ${pos.length} POs matching</span>` : ""}</div>
     <div class="kpis"><div class="kpi"><div class="l">Funds received</div><div class="v">₹${inr(tIn)}</div></div><div class="kpi"><div class="l">Paid out</div><div class="v">₹${inr(tOut)}</div></div><div class="kpi"><div class="l">Cash in hand</div><div class="v">₹${inr(tIn - tOut)}</div></div></div>
-    <h2>A. Funds received ${w ? '<button onclick="editPayIn(null)">+ Add</button>' : ""}</h2>
+    <h2>Funds received ${w ? '<button onclick="editPayIn(null)">+ Add</button>' : ""}</h2>
     <table><thead><tr><th></th><th>Date</th><th>Received from</th><th class="n">Amount</th><th>Mode</th><th>Bank reference</th><th>Note</th></tr></thead><tbody>
     ${pIn.length ? "" : '<tr><td colspan="7" class="note">No entries</td></tr>'}
     ${[...pIn].sort((a, b) => a.date.localeCompare(b.date)).map(r => `<tr><td class="actions">${w ? `<button onclick="editPayIn(${r.id})">Edit</button><button onclick="del('paymentsIn',${r.id})">Delete</button>` : ""}</td><td>${dmy(r.date)}</td><td>${h(r.from)}</td><td class="n">${inr(r.amount)}</td><td>${h(r.mode)}</td><td>${h(r.ref)}</td><td>${h(r.note)}</td></tr>`).join("")}
     <tr class="total"><td colspan="3">Total</td><td class="n">${inr(sIn)}</td><td colspan="3"></td></tr></tbody></table>
-    <h2>B. Paid out ${w ? '<button onclick="editPayOut(null)">+ Add</button>' : ""}</h2>
+    <h2>Paid out ${w ? '<button onclick="editPayOut(null)">+ Add</button>' : ""}</h2>
     <table><thead><tr><th></th><th>Date</th><th>Paid to</th><th class="n">Amount</th><th>Mode</th><th>Bank reference</th><th>Note</th><th>PO no</th><th>Broad category</th></tr></thead><tbody>
     ${pOut.length ? "" : '<tr><td colspan="9" class="note">No entries</td></tr>'}
     ${[...pOut].sort((a, b) => a.date.localeCompare(b.date)).map(r => `<tr><td class="actions">${w ? `<button onclick="editPayOut(${r.id})">Edit</button><button onclick="del('paymentsOut',${r.id})">Delete</button>` : ""}</td><td>${dmy(r.date)}</td><td>${h(r.paidTo)}</td><td class="n">${inr(r.amount)}</td><td>${h(r.mode)}</td><td>${h(r.ref)}</td><td>${h(r.note)}</td><td>${h((po(r.poId) || {}).poNo)}</td><td>${h(r.category)}</td></tr>`).join("")}
     <tr class="total"><td colspan="3">Total</td><td class="n">${inr(sOut)}</td><td colspan="5"></td></tr></tbody></table>
-    <h2>C. Purchase orders, paid and balance ${w ? '<button onclick="editPo(null)">+ Add PO</button>' : ""}</h2>
+    <h2>Purchase orders, paid and balance ${w ? '<button onclick="editPo(null)">+ Add PO</button>' : ""}</h2>
     <table><thead><tr><th></th><th>PO no</th><th>Vendor</th><th>PO date</th><th class="n">Order value incl GST</th><th>Tranches</th><th class="n">Paid</th><th class="n">Balance</th></tr></thead><tbody>
     ${[...pos].sort((a, b) => a.poNo.localeCompare(b.poNo)).map(p => { const pd = paidOnPo(p.id); return `<tr><td class="actions">${w ? `<button onclick="editPo(${p.id})">Edit</button>` : ""}<button onclick="printPo(${p.id})" title="Open the purchase order document">PO</button></td><td>${h(p.poNo)}</td><td>${h((vendor(p.vendorId) || {}).name)}</td><td>${dmy(p.date)}</td><td class="n">${inr(poValue(p))}</td><td>${(p.tranches || []).map((t, i) => `<span class="${t.date && t.date <= today() && pd < poValue(p) * (p.tranches.slice(0, i + 1).reduce((s, x) => s + x.pct, 0) / 100) - 0.5 ? "due" : ""}">${t.pct}% by ${dmy(t.date) || "?"}</span>`).join(" · ")}</td><td class="n">${inr(pd)}</td><td class="n">${inr(poValue(p) - pd)}</td></tr>`; }).join("")}
     <tr class="total"><td colspan="4">Total</td><td class="n">${inr(pos.reduce((s, p) => s + poValue(p), 0))}</td><td></td><td class="n">${inr(pos.reduce((s, p) => s + paidOnPo(p.id), 0))}</td><td class="n">${inr(pos.reduce((s, p) => s + poValue(p) - paidOnPo(p.id), 0))}</td></tr></tbody></table>
@@ -256,14 +256,14 @@
     const bal = db.vendors.map(v => { const cs = db.credits.filter(c => c.vendorId === v.id); const s = (st) => cs.filter(c => c.status === st).reduce((a, c) => a + credit(c), 0); return { v, open: s("Open"), adj: s("Adjusted"), ref: s("Refunded"), tot: cs.reduce((a, c) => a + credit(c), 0) }; });
     return `<h1>Vendors</h1>
     <div class="bar">${sbox("vendors", q, "Search vendor")}${term ? `<span class="note">${vlist.length} matching</span>` : ""}${w ? '<button class="primary" onclick="editVendor(null)">+ Add vendor</button>' : ""}</div>
-    <h2>A. Vendor list</h2>
+    <h2>Vendor list</h2>
     <table><thead><tr><th></th><th>Vendor</th><th>GSTIN</th><th>Contact</th><th>Notes</th><th class="n">POs</th><th class="n">Paid to date</th></tr></thead><tbody>
     ${vlist.map(v => `<tr><td class="actions">${w ? `<button onclick="editVendor(${v.id})">Edit</button>` : ""}</td><td>${h(v.name)}</td><td>${h(v.gstin)}</td><td>${h(v.contact)}</td><td>${h(v.notes)}</td><td class="n">${db.pos.filter(p => p.vendorId === v.id).length}</td><td class="n">${inr(db.paymentsOut.filter(p => p.vendorId === v.id).reduce((s, p) => s + Number(p.amount), 0))}</td></tr>`).join("")}</tbody></table>
-    <h2>B. Credit ledger ${w ? '<button onclick="editCredit(null)">+ Record credit</button>' : ""}</h2>
+    <h2>Credit ledger ${w ? '<button onclick="editCredit(null)">+ Record credit</button>' : ""}</h2>
     <table><thead><tr><th></th><th>Date</th><th>Vendor</th><th>Against PO</th><th class="n">Paid on this PO</th><th class="n">Kept by vendor</th><th class="n">Credit</th><th>Reason</th><th>Status</th><th>Adjusted against</th><th>Adjusted on</th></tr></thead><tbody>
     ${db.credits.length ? "" : '<tr><td colspan="11" class="note">No credits recorded</td></tr>'}
     ${db.credits.map(c => `<tr><td class="actions">${w ? `<button onclick="editCredit(${c.id})">Edit</button>` : ""}</td><td>${dmy(c.date)}</td><td>${h((vendor(c.vendorId) || {}).name)}</td><td>${h((po(c.poId) || {}).poNo)}</td><td class="n">${inr(paidOnPo(c.poId))}</td><td class="n">${inr(c.kept)}</td><td class="n">${inr(credit(c))}</td><td>${h(c.reason)}</td><td>${h(c.status)}</td><td>${h((po(c.adjPoId) || {}).poNo)}</td><td>${dmy(c.adjOn)}</td></tr>`).join("")}</tbody></table>
-    <h2>C. Balance by vendor</h2>
+    <h2>Balance by vendor</h2>
     <table><thead><tr><th>Vendor</th><th class="n">Credit open</th><th class="n">Adjusted</th><th class="n">Refunded</th><th class="n">Total credit</th></tr></thead><tbody>
     ${bal.map(b => `<tr><td>${h(b.v.name)}</td><td class="n">${inr(b.open)}</td><td class="n">${inr(b.adj)}</td><td class="n">${inr(b.ref)}</td><td class="n">${inr(b.tot)}</td></tr>`).join("")}
     <tr class="total"><td>Total</td><td class="n">${inr(bal.reduce((s, b) => s + b.open, 0))}</td><td class="n">${inr(bal.reduce((s, b) => s + b.adj, 0))}</td><td class="n">${inr(bal.reduce((s, b) => s + b.ref, 0))}</td><td class="n">${inr(bal.reduce((s, b) => s + b.tot, 0))}</td></tr></tbody></table>`;
