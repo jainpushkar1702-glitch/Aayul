@@ -197,24 +197,31 @@
   window.addQuoteRow = () => { const tb = $("#qrows"); const i = tb.children.length; const tr = document.createElement("tr"); tr.innerHTML = `<td>${i + 1}.</td><td>${sel("q_vendor", vendorOpts(), "", "required")}</td><td>${inp("q_brand", "", 'placeholder="Brand"')}</td><td>${inp("q_cat", "")}</td><td>${inp("q_list", "", 'type="number" step="any" required')}</td><td>${inp("q_disc", 0, 'type="number" step="any" style="width:60px"')}</td><td style="text-align:center"><input type="radio" name="chosen" value="${i}"></td><td><button type="button" onclick="this.closest('tr').remove()" title="Remove">×</button></td>`; tb.appendChild(tr); };
   window.closeModal = close;
 
-  pages.payments = () => {
+  pages.payments = (q = {}) => {
     const tIn = db.paymentsIn.reduce((s, r) => s + Number(r.amount), 0), tOut = db.paymentsOut.reduce((s, r) => s + Number(r.amount), 0);
     const w = canWrite();
+    const term = (q.s || "").trim().toLowerCase();
+    const pIn = db.paymentsIn.filter(r => !term || hits(term, r.from, r.ref, r.note, r.mode));
+    const pOut = db.paymentsOut.filter(r => !term || hits(term, (po(r.poId) || {}).poNo, r.paidTo, r.ref, r.note, r.category, r.mode));
+    const pos = db.pos.filter(p => !term || hits(term, p.poNo, (vendor(p.vendorId) || {}).name));
+    const sIn = pIn.reduce((s, r) => s + Number(r.amount), 0), sOut = pOut.reduce((s, r) => s + Number(r.amount), 0);
     return `<h1>Payments</h1>
+    <div class="bar">${sbox("payments", q, "Search PO, vendor or reference")}${term ? `<span class="note">${pOut.length} payments out · ${pos.length} POs matching</span>` : ""}</div>
     <div class="kpis"><div class="kpi"><div class="l">Funds received</div><div class="v">₹${inr(tIn)}</div></div><div class="kpi"><div class="l">Paid out</div><div class="v">₹${inr(tOut)}</div></div><div class="kpi"><div class="l">Cash in hand</div><div class="v">₹${inr(tIn - tOut)}</div></div></div>
     <h2>A. Funds received ${w ? '<button onclick="editPayIn(null)">+ Add</button>' : ""}</h2>
     <table><thead><tr><th></th><th>Date</th><th>Received from</th><th class="n">Amount</th><th>Mode</th><th>Bank reference</th><th>Note</th></tr></thead><tbody>
-    ${db.paymentsIn.length ? "" : '<tr><td colspan="7" class="note">No entries yet</td></tr>'}
-    ${[...db.paymentsIn].sort((a, b) => a.date.localeCompare(b.date)).map(r => `<tr><td class="actions">${w ? `<button onclick="editPayIn(${r.id})">Edit</button><button onclick="del('paymentsIn',${r.id})">Delete</button>` : ""}</td><td>${dmy(r.date)}</td><td>${h(r.from)}</td><td class="n">${inr(r.amount)}</td><td>${h(r.mode)}</td><td>${h(r.ref)}</td><td>${h(r.note)}</td></tr>`).join("")}
-    <tr class="total"><td colspan="3">Total</td><td class="n">${inr(tIn)}</td><td colspan="3"></td></tr></tbody></table>
+    ${pIn.length ? "" : '<tr><td colspan="7" class="note">No entries</td></tr>'}
+    ${[...pIn].sort((a, b) => a.date.localeCompare(b.date)).map(r => `<tr><td class="actions">${w ? `<button onclick="editPayIn(${r.id})">Edit</button><button onclick="del('paymentsIn',${r.id})">Delete</button>` : ""}</td><td>${dmy(r.date)}</td><td>${h(r.from)}</td><td class="n">${inr(r.amount)}</td><td>${h(r.mode)}</td><td>${h(r.ref)}</td><td>${h(r.note)}</td></tr>`).join("")}
+    <tr class="total"><td colspan="3">Total</td><td class="n">${inr(sIn)}</td><td colspan="3"></td></tr></tbody></table>
     <h2>B. Paid out ${w ? '<button onclick="editPayOut(null)">+ Add</button>' : ""}</h2>
     <table><thead><tr><th></th><th>Date</th><th>Paid to</th><th class="n">Amount</th><th>Mode</th><th>Bank reference</th><th>Note</th><th>PO no</th><th>Broad category</th></tr></thead><tbody>
-    ${[...db.paymentsOut].sort((a, b) => a.date.localeCompare(b.date)).map(r => `<tr><td class="actions">${w ? `<button onclick="editPayOut(${r.id})">Edit</button><button onclick="del('paymentsOut',${r.id})">Delete</button>` : ""}</td><td>${dmy(r.date)}</td><td>${h(r.paidTo)}</td><td class="n">${inr(r.amount)}</td><td>${h(r.mode)}</td><td>${h(r.ref)}</td><td>${h(r.note)}</td><td>${h((po(r.poId) || {}).poNo)}</td><td>${h(r.category)}</td></tr>`).join("")}
-    <tr class="total"><td colspan="3">Total</td><td class="n">${inr(tOut)}</td><td colspan="5"></td></tr></tbody></table>
+    ${pOut.length ? "" : '<tr><td colspan="9" class="note">No entries</td></tr>'}
+    ${[...pOut].sort((a, b) => a.date.localeCompare(b.date)).map(r => `<tr><td class="actions">${w ? `<button onclick="editPayOut(${r.id})">Edit</button><button onclick="del('paymentsOut',${r.id})">Delete</button>` : ""}</td><td>${dmy(r.date)}</td><td>${h(r.paidTo)}</td><td class="n">${inr(r.amount)}</td><td>${h(r.mode)}</td><td>${h(r.ref)}</td><td>${h(r.note)}</td><td>${h((po(r.poId) || {}).poNo)}</td><td>${h(r.category)}</td></tr>`).join("")}
+    <tr class="total"><td colspan="3">Total</td><td class="n">${inr(sOut)}</td><td colspan="5"></td></tr></tbody></table>
     <h2>C. Purchase orders, paid and balance ${w ? '<button onclick="editPo(null)">+ Add PO</button>' : ""}</h2>
     <table><thead><tr><th></th><th>PO no</th><th>Vendor</th><th>PO date</th><th class="n">Order value incl GST</th><th>Tranches</th><th class="n">Paid</th><th class="n">Balance</th></tr></thead><tbody>
-    ${[...db.pos].sort((a, b) => a.poNo.localeCompare(b.poNo)).map(p => { const pd = paidOnPo(p.id); return `<tr><td class="actions">${w ? `<button onclick="editPo(${p.id})">Edit</button>` : ""}<button onclick="printPo(${p.id})" title="Open the purchase order document">PO</button></td><td>${h(p.poNo)}</td><td>${h((vendor(p.vendorId) || {}).name)}</td><td>${dmy(p.date)}</td><td class="n">${inr(poValue(p))}</td><td>${(p.tranches || []).map((t, i) => `<span class="${t.date && t.date <= today() && pd < poValue(p) * (p.tranches.slice(0, i + 1).reduce((s, x) => s + x.pct, 0) / 100) - 0.5 ? "due" : ""}">${t.pct}% by ${dmy(t.date) || "?"}</span>`).join(" · ")}</td><td class="n">${inr(pd)}</td><td class="n">${inr(poValue(p) - pd)}</td></tr>`; }).join("")}
-    <tr class="total"><td colspan="4">Total</td><td class="n">${inr(db.pos.reduce((s, p) => s + poValue(p), 0))}</td><td></td><td class="n">${inr(tOut)}</td><td class="n">${inr(db.pos.reduce((s, p) => s + poValue(p), 0) - db.paymentsOut.filter(x => x.poId).reduce((s, x) => s + Number(x.amount), 0))}</td></tr></tbody></table>
+    ${[...pos].sort((a, b) => a.poNo.localeCompare(b.poNo)).map(p => { const pd = paidOnPo(p.id); return `<tr><td class="actions">${w ? `<button onclick="editPo(${p.id})">Edit</button>` : ""}<button onclick="printPo(${p.id})" title="Open the purchase order document">PO</button></td><td>${h(p.poNo)}</td><td>${h((vendor(p.vendorId) || {}).name)}</td><td>${dmy(p.date)}</td><td class="n">${inr(poValue(p))}</td><td>${(p.tranches || []).map((t, i) => `<span class="${t.date && t.date <= today() && pd < poValue(p) * (p.tranches.slice(0, i + 1).reduce((s, x) => s + x.pct, 0) / 100) - 0.5 ? "due" : ""}">${t.pct}% by ${dmy(t.date) || "?"}</span>`).join(" · ")}</td><td class="n">${inr(pd)}</td><td class="n">${inr(poValue(p) - pd)}</td></tr>`; }).join("")}
+    <tr class="total"><td colspan="4">Total</td><td class="n">${inr(pos.reduce((s, p) => s + poValue(p), 0))}</td><td></td><td class="n">${inr(pos.reduce((s, p) => s + paidOnPo(p.id), 0))}</td><td class="n">${inr(pos.reduce((s, p) => s + poValue(p) - paidOnPo(p.id), 0))}</td></tr></tbody></table>
     `;
   };
   window.del = (coll, id) => { if (!confirm("Delete this entry? It cannot be undone.")) return; const i = db[coll].findIndex(x => x.id === id); const x = db[coll][i]; db[coll].splice(i, 1); save(`Deleted ${coll} ₹${inr(x.amount)} ${x.paidTo || x.from || ""}`); route(); };
