@@ -444,16 +444,30 @@
     $("main").scrollTo(0, 0);
   }
 
-  /* ---------- PURCHASE ORDER DOCUMENT ----------
-     Swap the whole letterhead by replacing PO_LETTERHEAD below.
-     Nothing else in this file needs to change. */
-  const PO_LETTERHEAD = `<div class="lh">
-    <svg width="52" height="50" viewBox="0 0 84 80" fill="none" xmlns="http://www.w3.org/2000/svg"><path fill-rule="evenodd" clip-rule="evenodd" d="M38.1971 0C44.0414 0 48.9523 3.85325 50.344 9.06793C51.1558 12.1104 50.3135 15.8224 50.8807 19.4308C52.3934 29.0471 58.3564 37.1855 66.4612 41.5232C68.8867 42.8208 71.4537 43.3544 73.8346 44.5575C79.8559 47.6 84 53.9648 84 61.3243C84 71.6385 75.8617 80 65.8226 80C55.7834 80 47.6451 71.6385 47.6451 61.3243C47.6451 52.7541 53.2776 50.0602 53.2776 41.7138C53.2776 32.1298 45.8731 24.3867 36.7932 24.3607C29.5588 24.34 23.4477 29.2193 21.215 36.1035C19.9239 40.0838 20.3747 43.0456 21.0075 45.7079C22.1117 50.3545 23.0539 53.6425 19.9564 57.796C13.7393 66.1331 0 62.0136 0 51.2067C0 46.4242 3.03066 42.3534 7.26881 40.8228C8.64808 40.3244 9.98998 39.9524 11.3309 39.3185C17.7083 36.3033 22.6356 30.7051 24.7741 23.8673C26.9124 17.0308 24.0948 10.4916 27.8733 5.22291C30.1362 2.06751 33.9163 0 38.1974 0H38.1971Z" fill="url(#pomark)"/><defs><linearGradient id="pomark" x1="25.1341" y1="22.0895" x2="72.3695" y2="62.9458" gradientUnits="userSpaceOnUse"><stop stop-color="#54B9E3"/><stop offset="1" stop-color="#4A5E93"/></linearGradient></defs></svg>
-    <div class="lhname">Carion Biomics Pvt Ltd</div>
+  /* ---------- LETTERHEAD ----------
+     Carion Biomics letterhead, rebuilt from the Figma PDF.
+     To change it, replace PO_LOGO / PO_HEAD / PO_FOOT below. Nothing else changes. */
+  const PO_LOGO = "data:image/png;base64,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";
+  const PO_HEAD = `<div class="lhead">
+    <svg class="lrule" viewBox="0 0 1000 20" preserveAspectRatio="none"><rect x="0" y="16.5" width="1000" height="1.9" fill="#333"/><path d="M796 18.4 L830 3.5 L971 3.5 L1000 18.4 Z" fill="#333"/></svg>
+    <div class="lrow">
+      <img class="llogo" src="${PO_LOGO}" alt="Aayul">
+      <div class="lco">
+        <div class="lco1">Carion Biomics Pvt. Ltd.</div>
+        <div><b>Registered Office:</b> Kh No 149/1 and 149/2</div>
+        <div>Unit B-2, F/F Village Devli, New Delhi-110062</div>
+        <div><b>CIN:</b> U72100DC2026PTC468859</div>
+      </div>
+    </div>
+  </div>`;
+  const PO_FOOT = `<div class="lfoot">
+    <div class="lcorp"><b>Corporate Office:</b> C-10, Second Floor SDA Market, Opposite IIT Campus, New Delhi-110016</div>
+    <div class="lbar"><b>Website:</b> www.aayul.com <span class="lsep">|</span> <b>Email:</b> ir@aayul.com <span class="lsep">|</span> <b>Ph. No. :</b> +91 87081 07781</div>
   </div>`;
 
   const CO_STATE_CODE = "07";
   const CO_STATE_NAME = "Delhi";
+  const CO_NAME = "Carion Biomics Pvt. Ltd.";
 
   const ONES = ["", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"];
   const TENS = ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"];
@@ -501,59 +515,27 @@
       ? `<tr><td>IGST @ ${rate}%</td><td class="r">${inr(tax)}</td></tr>`
       : `<tr><td>CGST @ ${rate / 2}%</td><td class="r">${inr(half)}</td></tr><tr><td>SGST @ ${rate / 2}%</td><td class="r">${inr(tax - half)}</td></tr>`;
     const mismatch = lines.length && Math.abs(total - Number(p.value || 0)) > 1;
-    const tr = (p.tranches || []).map((t, i) => `<div>${t.pct}% &nbsp;·&nbsp; ${inr(Math.round(total * t.pct) / 100)} &nbsp;·&nbsp; by ${dmy(t.date) || "date to be agreed"}</div>`).join("");
-    return `<!doctype html><html><head><meta charset="utf-8"><title>PO ${h(p.poNo)}</title><style>
-      @page{size:A4;margin:16mm 14mm}
-      *{box-sizing:border-box}
-      body{font:12px/1.5 Calibri,"Segoe UI",system-ui,sans-serif;color:#15181f;margin:0}
-      .sheet{max-width:182mm;margin:0 auto}
-      @media screen{body{background:#eef0f4;padding:30px 16px 60px}.sheet{background:#fff;padding:18mm 15mm;box-shadow:0 1px 3px rgba(0,0,0,.14)}}
-      @media print{body{background:#fff;padding:0}.sheet{max-width:none;padding:0;box-shadow:none}}
-      .lh{display:flex;align-items:center;gap:11px;padding-bottom:10px;border-bottom:2px solid #4A5E93}
-      .lhname{font-size:19px;font-weight:600;letter-spacing:.2px}
-      h1{font-size:14px;letter-spacing:2.4px;text-transform:uppercase;text-align:center;margin:18px 0 16px;font-weight:600}
-      .meta{display:flex;justify-content:space-between;font-size:12px;margin-bottom:14px}
-      .two{display:flex;gap:26px;margin-bottom:16px}
-      .two > div{flex:1;border:1px solid #d9dde6;padding:9px 11px}
-      .cap{font-size:9.5px;letter-spacing:1.1px;text-transform:uppercase;color:#71798c;margin-bottom:4px}
-      .nm{font-weight:600}
-      table{width:100%;border-collapse:collapse;font-size:11.5px}
-      th{background:#eef1f6;text-align:left;padding:6px 8px;border:1px solid #d9dde6;font-weight:600;font-size:10px;letter-spacing:.6px;text-transform:uppercase}
-      td{padding:7px 8px;border:1px solid #d9dde6;vertical-align:top}
-      td.c{text-align:center}td.r{text-align:right}
-      .sub{color:#71798c;font-size:10.5px;margin-top:2px}
-      .tot{width:265px;margin-left:auto;margin-top:-1px}
-      .tot td{border:none;border-bottom:1px solid #eceef3;padding:5px 8px}
-      .tot tr:last-child td{border-bottom:none;border-top:1.5px solid #15181f;font-weight:600;font-size:13px;padding-top:7px}
-      .words{margin-top:12px;font-size:11.5px}
-      .words b{font-weight:600}
-      .sched{margin-top:18px;font-size:11.5px}
-      .sched .cap{margin-bottom:5px}
-      .sign{margin-top:46px;text-align:right;font-size:11.5px}
-      .sigline{display:block;border-top:1px solid #15181f;padding-top:5px;margin:54px 0 0 auto;width:200px;text-align:center}
-      .foot{margin-top:26px;padding-top:9px;border-top:1px solid #eceef3;font-size:9.5px;color:#8b92a3;text-align:center}
-      @media print{.noprint{display:none}}
-      .noprint{position:fixed;top:12px;right:12px;display:flex;gap:8px}
-      .noprint button{font:12px Calibri,system-ui;padding:8px 15px;border:1px solid #4A5E93;background:#4A5E93;color:#fff;border-radius:5px;cursor:pointer}
-      .noprint button.g{background:#fff;color:#4A5E93}
-      .warn{background:#FFF8E8;border:1px solid #E8C97A;color:#6B4E0E;padding:9px 12px;border-radius:5px;font-size:11.5px;margin-bottom:16px}
-    </style></head><body>
-    <div class="noprint"><button onclick="window.print()">Save as PDF</button><button class="g" onclick="window.close()">Close</button></div>
+    const tr = (p.tranches || []).map((t) => `<div>${t.pct}% &nbsp;&middot;&nbsp; ${inr(Math.round(total * t.pct) / 100)} &nbsp;&middot;&nbsp; by ${dmy(t.date) || "date to be agreed"}</div>`).join("");
+    return `<!doctype html><html><head><meta charset="utf-8"><title>PO ${h(p.poNo)}</title>
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&display=swap" rel="stylesheet">
+    <style>@page{size:A4;margin:0}*{box-sizing:border-box}body{font:11.5px/1.5 "DM Sans",Poppins,"Segoe UI",system-ui,sans-serif;color:#15181f;margin:0}.sheet{width:210mm;min-height:297mm;margin:0 auto;position:relative;background:#fff;padding:42mm 14mm 30mm}@media screen{body{background:#e9ebef;padding:26px 10px}.sheet{box-shadow:0 1px 4px rgba(0,0,0,.16)}}.lhead{position:absolute;top:13.6mm;left:14.1mm;right:14.2mm}.lrule{display:block;width:100%;height:3.63mm}.lrow{display:flex;justify-content:space-between;align-items:flex-start;margin-top:5.7mm}.llogo{width:48.4mm;display:block}.lco{text-align:right;font-size:10.2px;line-height:14px;color:#0d0d0d}.lco1{font-size:11.8px;font-weight:700;margin-bottom:1.5px}.lco b{font-weight:700}.lfoot{position:absolute;bottom:5.3mm;left:0;right:0}.lcorp{text-align:center;font-size:10.2px;color:#0d0d0d;margin-bottom:3.7mm}.lcorp b,.lbar b{font-weight:700}.lbar{background:#333;color:#fff;font-size:10.5px;height:10.5mm;display:flex;align-items:center;justify-content:center;gap:9px;-webkit-print-color-adjust:exact;print-color-adjust:exact}.lsep{color:#8d8d8d}h1{font-size:13px;letter-spacing:2.2px;text-transform:uppercase;text-align:center;margin:0 0 14px;font-weight:600}.meta{display:flex;justify-content:space-between;font-size:11.5px;margin-bottom:13px}.two{display:flex;gap:24px;margin-bottom:15px}.two > div{flex:1;border:1px solid #d9dde6;padding:8px 10px}.cap{font-size:9px;letter-spacing:1px;text-transform:uppercase;color:#71798c;margin-bottom:3px}.nm{font-weight:600}table{width:100%;border-collapse:collapse;font-size:11px}th{background:#f1f3f7;text-align:left;padding:6px 8px;border:1px solid #d9dde6;font-weight:600;font-size:9.5px;letter-spacing:.5px;text-transform:uppercase;-webkit-print-color-adjust:exact;print-color-adjust:exact}td{padding:6px 8px;border:1px solid #d9dde6;vertical-align:top}td.c{text-align:center}td.r{text-align:right}.sub{color:#71798c;font-size:10px;margin-top:1px}.tot{width:262px;margin-left:auto;margin-top:-1px}.tot td{border:none;border-bottom:1px solid #eceef3;padding:5px 8px}.tot tr:last-child td{border-bottom:none;border-top:1.4px solid #15181f;font-weight:600;font-size:12.5px;padding-top:7px}.words{margin-top:11px;font-size:11px}.words b,.sched b{font-weight:600}.sched{margin-top:16px;font-size:11px}.sign{margin-top:40px;text-align:right;font-size:11px}.sigline{display:block;border-top:1px solid #15181f;padding-top:5px;margin:46px 0 0 auto;width:196px;text-align:center}.ctl{position:fixed;top:12px;right:12px;display:flex;gap:8px;z-index:9}.ctl button{font:12px "DM Sans",system-ui;padding:8px 15px;border:1px solid #333;background:#333;color:#fff;border-radius:5px;cursor:pointer}.ctl button.g{background:#fff;color:#333}@media print{.noprint,.ctl{display:none!important}}.warn{background:#FFF8E8;border:1px solid #E8C97A;color:#6B4E0E;padding:8px 11px;border-radius:4px;font-size:11px;margin-bottom:14px}</style></head><body>
+    <div class="ctl noprint"><button onclick="window.print()">Save as PDF</button><button class="g" onclick="window.close()">Close</button></div>
     <div class="sheet">
-    ${mismatch ? `<div class="warn noprint"><b>Check this before sending.</b> The items on this PO add up to ${inr(total)}, but the order value recorded in the tracker is ${inr(Number(p.value || 0))}, a difference of ${inr(Math.abs(total - Number(p.value || 0)))}. This note does not print.</div>` : ""}
-    ${PO_LETTERHEAD}
+    ${PO_HEAD}
+    ${mismatch ? `<div class="warn noprint"><b>Check before sending.</b> The items add up to ${inr(total)}, but the order value in the tracker is ${inr(Number(p.value || 0))}, a difference of ${inr(Math.abs(total - Number(p.value || 0)))}. This note does not print.</div>` : ""}
     <h1>Purchase Order</h1>
     <div class="meta"><div><b>PO no:</b> ${h(p.poNo)}</div><div><b>Date:</b> ${dmy(p.date)}</div></div>
     <div class="two">
       <div><div class="cap">Vendor</div><div class="nm">${h(v.name || "")}</div>${v.gstin ? `<div>GSTIN: ${h(v.gstin)}</div>` : ""}${v.contact ? `<div>${h(v.contact)}</div>` : ""}</div>
-      <div><div class="cap">Bill and ship to</div><div class="nm">Carion Biomics Pvt Ltd</div><div>Place of supply: ${CO_STATE_NAME} (${CO_STATE_CODE})</div></div>
+      <div><div class="cap">Bill and ship to</div><div class="nm">${CO_NAME}</div><div>Place of supply: ${CO_STATE_NAME} (${CO_STATE_CODE})</div></div>
     </div>
-    <table><thead><tr><th style="width:34px">#</th><th>Description</th><th style="width:74px">HSN / SAC</th><th style="width:48px">Qty</th><th style="width:88px">Rate</th><th style="width:98px">Amount</th></tr></thead><tbody>${body}</tbody></table>
+    <table><thead><tr><th style="width:32px">#</th><th>Description</th><th style="width:72px">HSN / SAC</th><th style="width:44px">Qty</th><th style="width:86px">Rate</th><th style="width:96px">Amount</th></tr></thead><tbody>${body}</tbody></table>
     <table class="tot"><tr><td>Taxable value</td><td class="r">${inr(taxable)}</td></tr>${taxRows}<tr><td>Total</td><td class="r">${inr(total)}</td></tr></table>
     <div class="words"><b>Amount in words:</b> ${h(numWords(total))}</div>
-    ${tr ? `<div class="sched"><div class="cap">Payment schedule</div>${tr}</div>` : ""}
-    <div class="sign">For <b>Carion Biomics Pvt Ltd</b><div class="sigline">Authorised signatory</div></div>
-    <div class="foot">This purchase order is issued subject to the quoted prices and delivery terms agreed with the vendor.</div>
+    ${tr ? `<div class="sched"><b>Payment schedule</b>${tr}</div>` : ""}
+    <div class="sign">For <b>${CO_NAME}</b><div class="sigline">Authorised signatory</div></div>
+    ${PO_FOOT}
     </div></body></html>`;
   }
 
