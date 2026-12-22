@@ -581,8 +581,7 @@
     return `<h1>Deliveries</h1>
     <div class="kpis"><div class="kpi"><div class="l">Still to arrive</div><div class="v">${open.length}</div></div><div class="kpi${late.length ? " warn" : ""}"><div class="l">Overdue</div><div class="v">${late.length}</div></div><div class="kpi"><div class="l">Received</div><div class="v">${rows.length - open.length}</div></div></div>
     <table><thead><tr><th>Req no</th><th>PO no</th><th>Vendor</th><th>Item</th><th class="n">Qty</th><th class="n">Received</th><th>Expected</th><th>Status</th><th>Received on</th><th>Challan</th></tr></thead>
-    <tbody>${rows.map(row).join("") || '<tr><td colspan="10" class="note">Nothing ordered yet. Items appear here once a request has a PO.</td></tr>'}</tbody></table>
-    <p class="note">An item turns red when its expected date has passed and it has not been marked received.</p>`;
+    <tbody>${rows.map(row).join("") || '<tr><td colspan="10" class="note">Nothing ordered yet.</td></tr>'}</tbody></table>`;
   };
 
   /* ---------- LETTERHEAD ----------
