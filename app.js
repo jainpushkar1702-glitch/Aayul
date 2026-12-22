@@ -110,7 +110,10 @@
   pages.requests = (q) => {
     const months = [...new Set(db.requests.map(r => r.forMonth))].sort();
     const month = q.m || months[months.length - 1] || "2026-12";
-    const rows = db.requests.filter(r => r.forMonth === month).sort((a, b) => a.reqNo.localeCompare(b.reqNo));
+    const term = (q.s || "").trim().toLowerCase();
+    const hit = (r) => { const p = po(r.poId); return [r.item, r.reqNo, r.subcat, p && p.poNo, ...r.quotes.map(x => x.brand)].some(v => (v || "").toLowerCase().includes(term)); };
+    const rows = db.requests.filter(r => term ? hit(r) : r.forMonth === month).sort((a, b) => a.reqNo.localeCompare(b.reqNo));
+    if (term) setTimeout(() => { const i = document.getElementById("rq"); if (i && document.activeElement !== i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }, 0);
     const active = rows.filter(r => r.status === "Active");
     const sumNet = active.reduce((s, r) => s + net(r, chosen(r)), 0);
     // group items under their PO: groups keep the order of their first item; items without a PO stand alone
@@ -125,15 +128,16 @@
       <td>${c ? h((vendor(c.vendorId) || {}).name) + '<br><span class="note">' + h(c.brand) + "</span>" : ""}</td>
       <td class="n">${inr(net(r, c))}</td><td>${dmy(r.receivedOn)}</td>`; };
     const poCells = (g) => { const p = po(g[0].poId); const rs = g.length > 1 ? ` rowspan="${g.length}"` : ""; return `<td class="po"${rs}>${p ? `<a href="#" class="polink" onclick="printPo(${p.id});return false" title="Open the purchase order document">${h(p.poNo)}</a>` : ""}</td><td class="po"${rs}>${p ? dmy(p.date) : ""}</td><td class="po n"${rs}>${p ? inr(poValue(p)) : ""}</td>`; };
-    return `<h1>Requests · ${mlabel(month)}</h1>
+    return `<h1>Requests · ${term ? "search" : mlabel(month)}</h1>
     <div class="bar">
       <label>For month ${sel("m", [...new Set([...months, month, ...monthOpts().slice(0, 14).map(o => o.v)])].sort().map(v => ({ v, l: mlabel(v) })), month, 'onchange="go(\'requests\',{m:this.value})"')}</label>
-      <span class="note">${active.length} active items · chosen net ₹${inr(sumNet)}</span>
+      <input id="rq" type="search" value="${h(q.s || "")}" placeholder="Search PO or item" oninput="go('requests',{m:'${month}',s:this.value})" style="width:220px">
+      <span class="note">${term ? `${rows.length} matching across all months` : `${active.length} active items · chosen net ₹${inr(sumNet)}`}</span>
       ${w ? `<button class="primary" onclick="editRequest(null,'${month}')">+ New request</button>` : ""}
     </div>
     <table><thead><tr><th>PO no</th><th>PO date</th><th class="n">Order value incl GST</th><th></th><th>Req no</th><th>Status</th><th>Sub-category</th><th>Item</th><th class="n">Qty</th><th>Purpose</th><th>Quotations (vendor · brand · list · disc · net)</th><th>Chosen</th><th class="n">Chosen net</th><th>Received</th></tr></thead>
     <tbody>${groups.map(g => g.map((r, i) => `<tr class="${i === 0 ? "gs" : ""}">${i === 0 ? poCells(g) : ""}${itemCells(r)}</tr>`).join("")).join("")}
-      <tr class="total"><td colspan="2">POs this month</td><td class="n">${inr(poTotal)}</td><td colspan="9">Active items, chosen net</td><td class="n">${inr(sumNet)}</td><td></td></tr></tbody></table>`;
+      <tr class="total"><td colspan="2">${term ? "POs shown" : "POs this month"}</td><td class="n">${inr(poTotal)}</td><td colspan="9">Active items, chosen net</td><td class="n">${inr(sumNet)}</td><td></td></tr></tbody></table>`;
   };
 
   window.setStatus = (id, s) => { const r = db.requests.find(r => r.id === id); r.status = s; save(`${r.reqNo} set ${s}`); route(); };
