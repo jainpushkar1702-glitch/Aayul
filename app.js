@@ -11,6 +11,8 @@
   const nid = () => db.nextId++;
   const vendor = (id) => db.vendors.find(v => v.id === Number(id));
   const po = (id) => db.pos.find(p => p.id === Number(id));
+  const poRate = (p) => (p.gstRate === undefined || p.gstRate === "" ? 5 : Number(p.gstRate));
+  const poValue = (p) => { if (!p) return 0; const items = db.requests.filter(r => r.poId === p.id && r.status !== "Cancelled"); if (!items.length) return Number(p.value || 0); return Math.round(items.reduce((s, r) => { const g = (r.gst === undefined || r.gst === "") ? poRate(p) : Number(r.gst); return s + net(r, chosen(r)) * (1 + g / 100); }, 0) * 100) / 100; };
   const cat = (sub) => (db.subcategories.find(s => s.name === sub) || {}).category || "";
   const net = (r, q) => q && q.list !== "" && q.list !== null ? Math.round(Number(r.qty) * Number(q.list) * (1 - Number(q.disc || 0) / 100) * 100) / 100 : 0;
   const chosen = (r) => r.quotes[r.chosen] || null;
@@ -114,7 +116,7 @@
     // group items under their PO: groups keep the order of their first item; items without a PO stand alone
     const groups = []; const byPo = {};
     rows.forEach(r => { if (r.poId && byPo[r.poId]) byPo[r.poId].push(r); else { const g = [r]; if (r.poId) byPo[r.poId] = g; groups.push(g); } });
-    const poTotal = groups.reduce((s, g) => s + Number((po(g[0].poId) || {}).value || 0), 0);
+    const poTotal = groups.reduce((s, g) => s + poValue(po(g[0].poId)), 0);
     const w = canWrite();
     const itemCells = (r) => { const c = chosen(r); return `<td class="actions">${w ? `<button onclick="editRequest(${r.id})">Edit</button>${r.status === "Active" ? `<button onclick="setStatus(${r.id},'Cancelled')">Cancel</button>` : `<button onclick="setStatus(${r.id},'Active')">Reactivate</button>`}` : ""}</td>
       <td>${h(r.reqNo)}</td><td><span class="tag ${r.status.replace(" ", "")}">${r.status}</span></td><td>${h(r.subcat)}</td><td>${h(r.item)}</td><td class="n">${inr(r.qty)}</td>
@@ -122,7 +124,7 @@
       <td>${r.quotes.map((x, i) => `<div ${i === r.chosen ? 'style="font-weight:bold"' : ""}>${i + 1}. ${h((vendor(x.vendorId) || {}).name)} · ${h(x.brand)} · ₹${inr(x.list)} · ${Number(x.disc || 0)}% · ₹${inr(net(r, x))}</div>`).join("")}</td>
       <td>${c ? h((vendor(c.vendorId) || {}).name) + '<br><span class="note">' + h(c.brand) + "</span>" : ""}</td>
       <td class="n">${inr(net(r, c))}</td><td>${dmy(r.receivedOn)}</td>`; };
-    const poCells = (g) => { const p = po(g[0].poId); const rs = g.length > 1 ? ` rowspan="${g.length}"` : ""; return `<td class="po"${rs}>${p ? `<a href="#" class="polink" onclick="printPo(${p.id});return false" title="Open the purchase order document">${h(p.poNo)}</a>` : ""}</td><td class="po"${rs}>${p ? dmy(p.date) : ""}</td><td class="po n"${rs}>${p ? inr(p.value) : ""}</td>`; };
+    const poCells = (g) => { const p = po(g[0].poId); const rs = g.length > 1 ? ` rowspan="${g.length}"` : ""; return `<td class="po"${rs}>${p ? `<a href="#" class="polink" onclick="printPo(${p.id});return false" title="Open the purchase order document">${h(p.poNo)}</a>` : ""}</td><td class="po"${rs}>${p ? dmy(p.date) : ""}</td><td class="po n"${rs}>${p ? inr(poValue(p)) : ""}</td>`; };
     return `<h1>Requests · ${mlabel(month)}</h1>
     <div class="bar">
       <label>For month ${sel("m", [...new Set([...months, month, ...monthOpts().slice(0, 14).map(o => o.v)])].sort().map(v => ({ v, l: mlabel(v) })), month, 'onchange="go(\'requests\',{m:this.value})"')}</label>
@@ -175,7 +177,7 @@
         let poId = fd.get("poId") ? Number(fd.get("poId")) : "";
         if (fd.get("newPoNo").trim()) {
           if (db.pos.some(p => p.poNo === fd.get("newPoNo").trim())) { alert("That PO number already exists."); return false; }
-          const p = { id: nid(), poNo: fd.get("newPoNo").trim(), vendorId: qs[chIdx].vendorId, date: fd.get("newPoDate") || today(), value: Number(fd.get("newPoValue") || 0), gstRate: 18, gstIncl: true, tranches: [1, 2, 3].map(i => ({ pct: Number(fd.get(`t${i}_pct`) || 0), date: fd.get(`t${i}_date`) })).filter(t => t.pct > 0) };
+          const p = { id: nid(), poNo: fd.get("newPoNo").trim(), vendorId: qs[chIdx].vendorId, date: fd.get("newPoDate") || today(), value: Number(fd.get("newPoValue") || 0), gstRate: 5, gstIncl: false, tranches: [1, 2, 3].map(i => ({ pct: Number(fd.get(`t${i}_pct`) || 0), date: fd.get(`t${i}_date`) })).filter(t => t.pct > 0) };
           db.pos.push(p); poId = p.id;
         }
         const forMonth = fd.get("forMonth");
@@ -203,8 +205,8 @@
     <tr class="total"><td colspan="3">Total</td><td class="n">${inr(tOut)}</td><td colspan="5"></td></tr></tbody></table>
     <h2>C. Purchase orders, paid and balance ${w ? '<button onclick="editPo(null)">+ Add PO</button>' : ""}</h2>
     <table><thead><tr><th></th><th>PO no</th><th>Vendor</th><th>PO date</th><th class="n">Order value incl GST</th><th>Tranches</th><th class="n">Paid</th><th class="n">Balance</th></tr></thead><tbody>
-    ${[...db.pos].sort((a, b) => a.poNo.localeCompare(b.poNo)).map(p => { const pd = paidOnPo(p.id); return `<tr><td class="actions">${w ? `<button onclick="editPo(${p.id})">Edit</button>` : ""}<button onclick="printPo(${p.id})" title="Open the purchase order document">PO</button></td><td>${h(p.poNo)}</td><td>${h((vendor(p.vendorId) || {}).name)}</td><td>${dmy(p.date)}</td><td class="n">${inr(p.value)}</td><td>${(p.tranches || []).map((t, i) => `<span class="${t.date && t.date <= today() && pd < p.value * (p.tranches.slice(0, i + 1).reduce((s, x) => s + x.pct, 0) / 100) - 0.5 ? "due" : ""}">${t.pct}% by ${dmy(t.date) || "?"}</span>`).join(" · ")}</td><td class="n">${inr(pd)}</td><td class="n">${inr(p.value - pd)}</td></tr>`; }).join("")}
-    <tr class="total"><td colspan="4">Total</td><td class="n">${inr(db.pos.reduce((s, p) => s + Number(p.value), 0))}</td><td></td><td class="n">${inr(tOut)}</td><td class="n">${inr(db.pos.reduce((s, p) => s + Number(p.value), 0) - db.paymentsOut.filter(x => x.poId).reduce((s, x) => s + Number(x.amount), 0))}</td></tr></tbody></table>
+    ${[...db.pos].sort((a, b) => a.poNo.localeCompare(b.poNo)).map(p => { const pd = paidOnPo(p.id); return `<tr><td class="actions">${w ? `<button onclick="editPo(${p.id})">Edit</button>` : ""}<button onclick="printPo(${p.id})" title="Open the purchase order document">PO</button></td><td>${h(p.poNo)}</td><td>${h((vendor(p.vendorId) || {}).name)}</td><td>${dmy(p.date)}</td><td class="n">${inr(poValue(p))}</td><td>${(p.tranches || []).map((t, i) => `<span class="${t.date && t.date <= today() && pd < poValue(p) * (p.tranches.slice(0, i + 1).reduce((s, x) => s + x.pct, 0) / 100) - 0.5 ? "due" : ""}">${t.pct}% by ${dmy(t.date) || "?"}</span>`).join(" · ")}</td><td class="n">${inr(pd)}</td><td class="n">${inr(poValue(p) - pd)}</td></tr>`; }).join("")}
+    <tr class="total"><td colspan="4">Total</td><td class="n">${inr(db.pos.reduce((s, p) => s + poValue(p), 0))}</td><td></td><td class="n">${inr(tOut)}</td><td class="n">${inr(db.pos.reduce((s, p) => s + poValue(p), 0) - db.paymentsOut.filter(x => x.poId).reduce((s, x) => s + Number(x.amount), 0))}</td></tr></tbody></table>
     `;
   };
   window.del = (coll, id) => { if (!confirm("Delete this entry? It cannot be undone.")) return; const i = db[coll].findIndex(x => x.id === id); const x = db[coll][i]; db[coll].splice(i, 1); save(`Deleted ${coll} ₹${inr(x.amount)} ${x.paidTo || x.from || ""}`); route(); };
@@ -224,11 +226,11 @@
   window.editPo = (id) => {
     const p = id ? db.pos.find(x => x.id === id) : { poNo: "", vendorId: "", date: today(), value: "", tranches: [] };
     const t = (i) => p.tranches[i] || { pct: "", date: "" };
-    modal(id ? "Edit PO " + p.poNo : "New purchase order", `<div class="grid g2">${lab("PO no", inp("poNo", p.poNo, "required"))}${lab("Vendor", sel("vendorId", vendorOpts(), p.vendorId, "required"))}${lab("PO date", inp("date", p.date, 'type="date" required'))}${lab("Order value incl GST", inp("value", p.value, 'type="number" step="any" required'))}
-      ${lab("GST rate %", inp("gstRate", p.gstRate === undefined ? 18 : p.gstRate, 'type="number" step="any"'))}${lab("Order value is", sel("gstIncl", [{ v: "1", l: "inclusive of GST" }, { v: "0", l: "before GST" }], p.gstIncl === false ? "0" : "1"))}
+    modal(id ? "Edit PO " + p.poNo : "New purchase order", `<div class="grid g2">${lab("PO no", inp("poNo", p.poNo, "required"))}${lab("Vendor", sel("vendorId", vendorOpts(), p.vendorId, "required"))}${lab("PO date", inp("date", p.date, 'type="date" required'))}${id && db.requests.some(r => r.poId === id && r.status !== "Cancelled") ? lab("Order value incl GST", inp("value", poValue(p), 'type="number" step="any" readonly title="Worked out from the items on this PO and their GST rates"')) : lab("Order value incl GST", inp("value", p.value, 'type="number" step="any" required'))}
+      ${lab("GST rate %", inp("gstRate", p.gstRate === undefined ? 5 : p.gstRate, 'type="number" step="any"'))}${lab("Order value is", sel("gstIncl", [{ v: "1", l: "inclusive of GST" }, { v: "0", l: "before GST" }], p.gstIncl === false ? "0" : "1"))}
       ${[0, 1, 2].map(i => lab(`Tranche ${i + 1}`, `<span class="row">${inp("t" + i + "_pct", t(i).pct, 'type="number" step="any" placeholder="%" style="width:60px"')} by ${inp("t" + i + "_date", t(i).date, 'type="date"')}</span>`)).join("")}</div>
       <div class="bar"><button class="primary">Save</button><button type="button" onclick="closeModal()">Cancel</button></div>`,
-      (fd) => { if (!id) { if (db.pos.some(x => x.poNo === fd.get("poNo").trim())) { alert("That PO number already exists."); return false; } p.id = nid(); db.pos.push(p); } Object.assign(p, { poNo: fd.get("poNo").trim(), vendorId: Number(fd.get("vendorId")), date: fd.get("date"), value: Number(fd.get("value")), gstRate: Number(fd.get("gstRate") === "" ? 18 : fd.get("gstRate")), gstIncl: fd.get("gstIncl") !== "0", tranches: [0, 1, 2].map(i => ({ pct: Number(fd.get(`t${i}_pct`) || 0), date: fd.get(`t${i}_date`) })).filter(x => x.pct > 0) }); save(`PO ${p.poNo} ${id ? "edited" : "added"}`); route(); });
+      (fd) => { if (!id) { if (db.pos.some(x => x.poNo === fd.get("poNo").trim())) { alert("That PO number already exists."); return false; } p.id = nid(); db.pos.push(p); } Object.assign(p, { poNo: fd.get("poNo").trim(), vendorId: Number(fd.get("vendorId")), date: fd.get("date"), value: Number(fd.get("value")), gstRate: Number(fd.get("gstRate") === "" ? 5 : fd.get("gstRate")), gstIncl: fd.get("gstIncl") !== "0", tranches: [0, 1, 2].map(i => ({ pct: Number(fd.get(`t${i}_pct`) || 0), date: fd.get(`t${i}_date`) })).filter(x => x.pct > 0) }); save(`PO ${p.poNo} ${id ? "edited" : "added"}`); route(); });
   };
 
   pages.vendors = () => {
@@ -292,7 +294,7 @@
       if (items.length && items.every(r => r.status === "Cancelled")) return;   // whole order cancelled
       let paid = paidOnPo(p.id), cum = 0;
       (p.tranches || []).forEach((t, i) => {
-        const amt = Math.round(Number(p.value) * t.pct) / 100; cum += amt;
+        const amt = Math.round(poValue(p) * t.pct) / 100; cum += amt;
         let covered = Math.min(amt, Math.max(0, paid - (cum - amt)));          // payments fill tranches in order
         if (covered < 1) covered = 0;                                            // ignore paise-level spill
         const open = Math.round((amt - covered) * 100) / 100;
@@ -347,7 +349,7 @@
     <h2 style="margin-top:26px">PO tranches</h2>
     ${order.map(g => { const rs = rows.filter(r => grp(r) === g); if (!rs.length) return ""; return `<h2>${g} · ₹${inr(sum(rs))}</h2>
     <div class="card"><table><thead><tr><th>Due date</th><th>PO no</th><th>Vendor</th><th>Tranche</th><th class="n">Order value incl GST</th><th class="n">Tranche amount</th><th class="n">Already paid on it</th><th class="n">Still to pay</th></tr></thead><tbody>
-    ${rs.map(r => `<tr class="${g === "Overdue" ? "od" : ""}"><td>${dmy(r.date) || '<span class="note">not set</span>'}</td><td>${h(r.po.poNo)}</td><td>${h((vendor(r.po.vendorId) || {}).name)}</td><td>${r.seq} of ${r.po.tranches.length} · ${r.pct}%</td><td class="n">${inr(r.po.value)}</td><td class="n">${inr(r.amt)}</td><td class="n">${inr(r.covered)}</td><td class="n">${inr(r.open)}</td></tr>`).join("")}
+    ${rs.map(r => `<tr class="${g === "Overdue" ? "od" : ""}"><td>${dmy(r.date) || '<span class="note">not set</span>'}</td><td>${h(r.po.poNo)}</td><td>${h((vendor(r.po.vendorId) || {}).name)}</td><td>${r.seq} of ${r.po.tranches.length} · ${r.pct}%</td><td class="n">${inr(poValue(r.po))}</td><td class="n">${inr(r.amt)}</td><td class="n">${inr(r.covered)}</td><td class="n">${inr(r.open)}</td></tr>`).join("")}
     </tbody></table></div>`; }).join("") || '<p class="note">Nothing due. Either every PO is paid up or no tranches have been entered on the POs yet (Payments → PO → Edit).</p>'}`;
   };
 
@@ -381,14 +383,14 @@
     const seenPo = new Set();
     const sorted = db.requests.filter(r => monthIn(r.forMonth)).sort((a, b) => a.reqNo.localeCompare(b.reqNo));
     const grouped = []; const gp = {}; sorted.forEach(r => { if (r.poId && gp[r.poId]) gp[r.poId].push(r); else { const g = [r]; if (r.poId) gp[r.poId] = g; grouped.push(g); } });
-    const reqs = grouped.flat().map(r => { const c = chosen(r); const p = po(r.poId); const firstPo = p && !seenPo.has(p.id); if (p) seenPo.add(p.id); const o = { "PO no": p && firstPo ? p.poNo : "", "PO date": p && firstPo ? p.date : "", "Order value incl GST": p && firstPo ? p.value : "", "Req no": r.reqNo, Status: r.status, "For month": mlabel(r.forMonth), "Sub-category": r.subcat, "Broad category": cat(r.subcat), Item: r.item, Qty: r.qty, "HSN / SAC": r.hsn || "", "GST %": r.gst === undefined || r.gst === "" ? "" : r.gst, Purpose: r.purpose }; r.quotes.forEach((x, i) => { o[`Vendor ${i + 1}`] = (vendor(x.vendorId) || {}).name || ""; o[`Brand ${i + 1}`] = x.brand; o[`List ${i + 1}`] = x.list; o[`Disc % ${i + 1}`] = x.disc; o[`Net ${i + 1}`] = net(r, x); }); Object.assign(o, { "Chosen vendor": c ? (vendor(c.vendorId) || {}).name : "", "Chosen brand": c ? c.brand : "", "Chosen net": net(r, c), "Why this one": r.why, "Expected on": r.expectedOn || "", "Delivery status": dstat(r), "Qty received": r.qtyRecd ?? "", "Received on": r.receivedOn }); return o; });
+    const reqs = grouped.flat().map(r => { const c = chosen(r); const p = po(r.poId); const firstPo = p && !seenPo.has(p.id); if (p) seenPo.add(p.id); const o = { "PO no": p && firstPo ? p.poNo : "", "PO date": p && firstPo ? p.date : "", "Order value incl GST": p && firstPo ? poValue(p) : "", "Req no": r.reqNo, Status: r.status, "For month": mlabel(r.forMonth), "Sub-category": r.subcat, "Broad category": cat(r.subcat), Item: r.item, Qty: r.qty, "HSN / SAC": r.hsn || "", "GST %": r.gst === undefined || r.gst === "" ? "" : r.gst, Purpose: r.purpose }; r.quotes.forEach((x, i) => { o[`Vendor ${i + 1}`] = (vendor(x.vendorId) || {}).name || ""; o[`Brand ${i + 1}`] = x.brand; o[`List ${i + 1}`] = x.list; o[`Disc % ${i + 1}`] = x.disc; o[`Net ${i + 1}`] = net(r, x); }); Object.assign(o, { "Chosen vendor": c ? (vendor(c.vendorId) || {}).name : "", "Chosen brand": c ? c.brand : "", "Chosen net": net(r, c), "Why this one": r.why, "Expected on": r.expectedOn || "", "Delivery status": dstat(r), "Qty received": r.qtyRecd ?? "", "Received on": r.receivedOn }); return o; });
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(reqs), "Requests");
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(db.paymentsIn.filter(p => inRange(p.date)).map(p => ({ Date: p.date, "Received from": p.from, Amount: p.amount, Mode: p.mode, "Bank reference": p.ref, Note: p.note }))), "Funds received");
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(db.paymentsOut.filter(p => inRange(p.date)).map(p => ({ Date: p.date, "Paid to": p.paidTo, Amount: p.amount, Mode: p.mode, "Bank reference": p.ref, Note: p.note, "PO no": (po(p.poId) || {}).poNo || "", "Broad category": p.category }))), "Paid out");
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(db.pos.filter(p => inRange(p.date)).map(p => ({ "PO no": p.poNo, Vendor: (vendor(p.vendorId) || {}).name, "PO date": p.date, "Order value incl GST": p.value, Tranches: (p.tranches || []).map(t => `${t.pct}% by ${t.date}`).join("; "), Paid: paidOnPo(p.id), Balance: p.value - paidOnPo(p.id) }))), "Purchase orders");
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(db.pos.filter(p => inRange(p.date)).map(p => ({ "PO no": p.poNo, Vendor: (vendor(p.vendorId) || {}).name, "PO date": p.date, "Order value incl GST": poValue(p), Tranches: (p.tranches || []).map(t => `${t.pct}% by ${t.date}`).join("; "), Paid: paidOnPo(p.id), Balance: poValue(p) - paidOnPo(p.id) }))), "Purchase orders");
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(db.credits.filter(c => inRange(c.date)).map(c => ({ Date: c.date, Vendor: (vendor(c.vendorId) || {}).name, "Against PO": (po(c.poId) || {}).poNo, "Paid on this PO": paidOnPo(c.poId), "Kept by vendor": c.kept, Credit: paidOnPo(c.poId) - Number(c.kept || 0), Reason: c.reason, Status: c.status, "Adjusted against": (po(c.adjPoId) || {}).poNo || "", "Adjusted on": c.adjOn }))), "Vendor credits");
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet((db.docs || []).map(d => ({ Kind: (DOC_KINDS[d.kind] || {}).label || d.kind, "PO no": d.po ? (po(d.po) || {}).poNo || "" : "", "Req no": d.req ? (db.requests.find(r => r.id === d.req) || {}).reqNo || "" : "", File: d.name, "Size KB": Math.round(d.size / 1024), "Uploaded by": d.by, "Uploaded on": (d.at || "").slice(0, 10) }))), "Documents");
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(dueRows().filter(r => !r.date || inRange(r.date)).map(r => ({ "Due date": r.date, "PO no": r.po.poNo, Vendor: (vendor(r.po.vendorId) || {}).name, Tranche: `${r.seq} of ${r.po.tranches.length}`, "%": r.pct, "Order value incl GST": r.po.value, "Tranche amount": r.amt, "Already paid on it": r.covered, "Still to pay": r.open }))), "Due");
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(dueRows().filter(r => !r.date || inRange(r.date)).map(r => ({ "Due date": r.date, "PO no": r.po.poNo, Vendor: (vendor(r.po.vendorId) || {}).name, Tranche: `${r.seq} of ${r.po.tranches.length}`, "%": r.pct, "Order value incl GST": poValue(r.po), "Tranche amount": r.amt, "Already paid on it": r.covered, "Still to pay": r.open }))), "Due");
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet((db.scheduled || []).filter(x => inRange(x.date)).map(x => ({ "Due date": x.date, Payee: x.payee, Amount: x.amount, "Broad category": x.category, Note: x.note, Status: openScheduled().some(o => o.id === x.id) ? "Unpaid" : "Paid" }))), "Scheduled");
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(cashRows(from, to)), "Cash Flow");
     XLSX.writeFile(wb, `Aayul-Spend-${from || "all"}-to-${to || today()}.xlsx`);
@@ -531,7 +533,7 @@
       <th>PO</th><th>Proforma</th><th>Payment receipts</th><th>Tax invoice</th></tr></thead><tbody>
     ${pos.map(p => `<tr${docsFor("invoice", "po", p.id).length ? "" : ' class="noinv"'}>
       <td><a href="#" class="polink" onclick="printPo(${p.id});return false">${h(p.poNo)}</a></td>
-      <td>${h((vendor(p.vendorId) || {}).name)}</td><td>${dmy(p.date)}</td><td class="n">${inr(p.value)}</td>
+      <td>${h((vendor(p.vendorId) || {}).name)}</td><td>${dmy(p.date)}</td><td class="n">${inr(poValue(p))}</td>
       ${docCell("po", "po", p.id)}${docCell("proforma", "po", p.id)}${docCell("receipt", "po", p.id)}${docCell("invoice", "po", p.id)}
     </tr>`).join("")}
     ${pos.length ? "" : '<tr><td colspan="8" class="note">No purchase orders yet.</td></tr>'}
@@ -633,7 +635,7 @@
 
   function poDoc(p) {
     const v = vendor(p.vendorId) || {};
-    const rate = Number(p.gstRate === undefined || p.gstRate === "" ? 18 : p.gstRate);
+    const rate = poRate(p);
     const incl = p.gstIncl !== false;
     const vState = String(v.gstin || "").trim().slice(0, 2);
     const inter = vState && vState !== CO_STATE_CODE;
@@ -665,7 +667,7 @@
       ? `<tr><td>IGST @ ${b.g}%${on(b)}</td><td class="r">${inr(b.tax)}</td></tr>`
       : `<tr><td>CGST @ ${b.g / 2}%${on(b)}</td><td class="r">${inr(r2(b.tax / 2))}</td></tr><tr><td>SGST @ ${b.g / 2}%${on(b)}</td><td class="r">${inr(r2(b.tax - r2(b.tax / 2)))}</td></tr>`
     ).join("");
-    const mismatch = lines.length && Math.abs(total - Number(p.value || 0)) > 1;
+    const mismatch = false;
     const tr = (p.tranches || []).map((t) => `<div>${t.pct}% &nbsp;&middot;&nbsp; ${inr(Math.round(total * t.pct) / 100)} &nbsp;&middot;&nbsp; by ${dmy(t.date) || "date to be agreed"}</div>`).join("");
     return `<!doctype html><html><head><meta charset="utf-8"><title>PO ${h(p.poNo)}</title>
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
