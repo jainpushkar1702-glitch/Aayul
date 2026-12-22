@@ -28,7 +28,7 @@
     const { data, error } = await sb.from("app_state").select("data,version").eq("id", 1).single();
     if (error) throw error;
     db = data.data; version = data.version;
-    db.scheduled = db.scheduled || []; db.audit = db.audit || []; db.credits = db.credits || [];
+    db.scheduled = db.scheduled || []; db.audit = db.audit || []; db.credits = db.credits || []; db.inventory = db.inventory || [];
   }
   async function save(what) {
     if (what) db.audit.unshift({ at: new Date().toISOString(), who: who(), what });
@@ -407,6 +407,7 @@
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(db.pos.filter(p => inRange(p.date)).map(p => ({ "PO no": p.poNo, Vendor: (vendor(p.vendorId) || {}).name, "PO date": p.date, "Order value incl GST": poValue(p), Tranches: (p.tranches || []).map(t => `${t.pct}% by ${t.date}`).join("; "), Paid: paidOnPo(p.id), Balance: poValue(p) - paidOnPo(p.id) }))), "Purchase orders");
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(db.credits.filter(c => inRange(c.date)).map(c => ({ Date: c.date, Vendor: (vendor(c.vendorId) || {}).name, "Against PO": (po(c.poId) || {}).poNo, "Paid on this PO": paidOnPo(c.poId), "Kept by vendor": c.kept, Credit: paidOnPo(c.poId) - Number(c.kept || 0), Reason: c.reason, Status: c.status, "Adjusted against": (po(c.adjPoId) || {}).poNo || "", "Adjusted on": c.adjOn }))), "Vendor credits");
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet((db.docs || []).map(d => ({ Kind: (DOC_KINDS[d.kind] || {}).label || d.kind, "PO no": d.po ? (po(d.po) || {}).poNo || "" : "", "Req no": d.req ? (db.requests.find(r => r.id === d.req) || {}).reqNo || "" : "", File: d.name, "Size KB": Math.round(d.size / 1024), "Uploaded by": d.by, "Uploaded on": (d.at || "").slice(0, 10) }))), "Documents");
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(invRows().map(x => ({ "Entry date": x.date, "PO no": x.poNo, "Req no": x.reqNo, Item: x.item, Brand: x.brand, Vendor: x.vendor, "Qty in": x.qtyIn, Unit: x.unit, Used: x.used, Left: x.left, Status: x.status, "Stored at": x.location, "Last used": x.lastUsed, Note: x.note }))), "Inventory");
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(dueRows().filter(r => !r.date || inRange(r.date)).map(r => ({ "Due date": r.date, "PO no": r.po.poNo, Vendor: (vendor(r.po.vendorId) || {}).name, Tranche: `${r.seq} of ${r.po.tranches.length}`, "%": r.pct, "Order value incl GST": poValue(r.po), "Tranche amount": r.amt, "Already paid on it": r.covered, "Still to pay": r.open }))), "Due");
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet((db.scheduled || []).filter(x => inRange(x.date)).map(x => ({ "Due date": x.date, Payee: x.payee, Amount: x.amount, "Broad category": x.category, Note: x.note, Status: openScheduled().some(o => o.id === x.id) ? "Unpaid" : "Paid" }))), "Scheduled");
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(cashRows(from, to)), "Cash Flow");
@@ -457,7 +458,7 @@
     alert(error ? "Could not set password: " + error.message : `Password set for ${username}.`);
   };
   // ---------- router
-  const NAV = [["requests", "Requests"], ["payments", "Payments"], ["due", "Due"], ["deliveries", "Deliveries"], ["docs", "Documents"], ["vendors", "Vendors"], ["cashflow", "Cash Flow"], ["reports", "Reports"], ["access", "Access"]];
+  const NAV = [["requests", "Requests"], ["payments", "Payments"], ["due", "Due"], ["deliveries", "Deliveries"], ["inventory", "Inventory"], ["docs", "Documents"], ["vendors", "Vendors"], ["cashflow", "Cash Flow"], ["reports", "Reports"], ["access", "Access"]];
   window.go = (page, q = {}) => { const hsh = page + (Object.keys(q).length ? "?" + new URLSearchParams(q) : ""); if (location.hash.slice(1) === hsh) route(); else location.hash = hsh; };
   function route() {
     if (!db) return;
@@ -620,6 +621,57 @@
     <div class="kpis"><div class="kpi"><div class="l">Still to arrive</div><div class="v">${open.length}</div></div><div class="kpi${late.length ? " warn" : ""}"><div class="l">Overdue</div><div class="v">${late.length}</div></div><div class="kpi"><div class="l">Received</div><div class="v">${rows.length - open.length}</div></div></div>
     <table><thead><tr><th>Req no</th><th>PO no</th><th>Vendor</th><th>Item</th><th class="n">Qty</th><th class="n">Received</th><th>Expected</th><th>Status</th><th>Lots received</th><th>Challan</th></tr></thead>
     <tbody>${rows.map(row).join("") || '<tr><td colspan="10" class="note">Nothing ordered yet.</td></tr>'}</tbody></table>`;
+  };
+
+  /* ---------- INVENTORY ---------- */
+  // Rows come from two places: requests that have deliveries recorded (stock data kept on r.inv), and manual entries in db.inventory
+  const invRows = () => {
+    const fromReq = db.requests.filter(r => r.status !== "Cancelled" && recdQty(r) > 0).map(r => { const c = chosen(r) || {}; const inv = r.inv || {}; const log = recdLog(r); return { key: "r" + r.id, src: "req", id: r.id, reqNo: r.reqNo, poNo: (po(r.poId) || {}).poNo || "", item: r.item, brand: c.brand || "", vendor: (vendor(c.vendorId) || {}).name || "", qtyIn: recdQty(r), date: log.map(x => x.date).filter(Boolean).sort()[0] || "", uses: inv.uses || [], location: inv.location || "", note: inv.note || "", unit: inv.unit || "" }; });
+    const manual = (db.inventory || []).map(x => ({ key: "m" + x.id, src: "man", id: x.id, reqNo: "", poNo: x.poNo || "", item: x.item, brand: x.brand || "", vendor: (vendor(x.vendorId) || {}).name || x.vendorName || "", qtyIn: Number(x.qty || 0), date: x.date || "", uses: x.uses || [], location: x.location || "", note: x.note || "", unit: x.unit || "" }));
+    return [...fromReq, ...manual].map(x => { x.used = x.uses.reduce((s, u) => s + Number(u.qty || 0), 0); x.left = Math.round((x.qtyIn - x.used) * 1000) / 1000; x.status = x.left <= 0 ? "Finished" : x.used > 0 ? "In use" : "In stock"; x.lastUsed = x.uses.map(u => u.date).sort().pop() || ""; return x; });
+  };
+  const invTarget = (key) => key[0] === "r" ? (db.requests.find(r => r.id === Number(key.slice(1))) || {}) : (db.inventory.find(x => x.id === Number(key.slice(1))) || {});
+  const invStore = (key) => { const t = invTarget(key); if (key[0] === "r") { t.inv = t.inv || { uses: [] }; return t.inv; } return t; };
+
+  window.useInv = (key) => {
+    if (!canWrite()) return; const row = invRows().find(x => x.key === key); if (!row) return;
+    modal(`${row.item}`, `<div class="grid g2">${lab("Used on", inp("date", today(), 'type="date" required'))}${lab(`Qty used (${inr(row.left)} left)`, inp("qty", "", 'type="number" step="any" min="0" required'))}${lab("Note", inp("note", "", 'placeholder="Which experiment, who took it"'), "w2")}</div><div class="bar"><button class="primary">Save</button><button type="button" onclick="closeModal()">Cancel</button></div>`,
+      (fd) => { const qty = Number(fd.get("qty")); if (!(qty > 0)) { alert("Enter the quantity used."); return false; } const st = invStore(key); st.uses = st.uses || []; st.uses.push({ date: fd.get("date"), qty, note: fd.get("note").trim() }); save(`${row.item}: used ${inr(qty)}`); route(); });
+  };
+  window.delUse = async (key, i) => { if (!canWrite()) return; const st = invStore(key); const x = (st.uses || []).splice(i, 1)[0]; if (!x) return; await save(`Removed a usage of ${inr(x.qty)}`); route(); };
+  window.editInv = (key) => {
+    if (!canWrite()) return;
+    const isNew = !key, man = isNew || key[0] === "m";
+    const x = isNew ? { item: "", brand: "", vendorId: "", poNo: "", qty: "", unit: "", date: today(), location: "", note: "" } : (man ? invTarget(key) : invStore(key));
+    const r = !isNew && !man ? invTarget(key) : null;
+    modal(isNew ? "Add inventory" : `${man ? x.item : r.item}`, `<div class="grid g2">
+      ${man ? lab("Item", inp("item", x.item, 'required placeholder="Name, pack size, grade"'), "w2") + lab("Brand", inp("brand", x.brand)) + lab("Vendor", sel("vendorId", vendorOpts(), x.vendorId)) + lab("PO no (if any)", inp("poNo", x.poNo)) + lab("Qty received", inp("qty", x.qty, 'type="number" step="any" required')) + lab("Received on", inp("date", x.date, 'type="date" required')) : ""}
+      ${lab("Unit (bottle, box, kg…)", inp("unit", x.unit))}${lab("Stored at", inp("location", x.location, 'placeholder="Fridge 2, shelf B"'))}
+      ${lab("Note", inp("note", x.note), "w2")}</div><div class="bar"><button class="primary">Save</button>${man && !isNew ? `<button type="button" onclick="delInv(${x.id})">Delete</button>` : ""}<button type="button" onclick="closeModal()">Cancel</button></div>`,
+      (fd) => { if (man) { if (isNew) { x.id = nid(); x.uses = []; db.inventory.push(x); } Object.assign(x, { item: fd.get("item").trim(), brand: fd.get("brand").trim(), vendorId: fd.get("vendorId") ? Number(fd.get("vendorId")) : "", poNo: fd.get("poNo").trim(), qty: Number(fd.get("qty")), date: fd.get("date") }); }
+        Object.assign(x, { unit: fd.get("unit").trim(), location: fd.get("location").trim(), note: fd.get("note").trim() }); save(`Inventory ${isNew ? "added" : "edited"}: ${man ? x.item : r.item}`); route(); });
+  };
+  window.delInv = async (id) => { if (!canWrite() || !confirm("Remove this inventory entry?")) return; db.inventory = db.inventory.filter(x => x.id !== id); close(); await save("Removed an inventory entry"); route(); };
+
+  pages.inventory = (q = {}) => {
+    const w = canWrite();
+    const term = (q.s || "").trim().toLowerCase();
+    const all = invRows();
+    const rows = all.filter(x => !term || hits(term, x.item, x.brand, x.poNo, x.reqNo, x.vendor, x.location, x.status)).sort((a, b) => (a.status === "Finished") - (b.status === "Finished") || (b.date || "").localeCompare(a.date || ""));
+    const fin = all.filter(x => x.status === "Finished");
+    const row = (x) => `<tr class="${x.status === "Finished" ? "od" : ""}">
+      <td class="actions">${w ? `${x.left > 0 ? `<button onclick="useInv('${x.key}')" title="Record usage">Use</button>` : ""}<button onclick="editInv('${x.key}')">Edit</button>` : ""}</td>
+      <td>${dmy(x.date)}</td><td>${h(x.poNo)}${x.reqNo ? `<div class="note">${h(x.reqNo)}</div>` : ""}</td>
+      <td>${h(x.item)}${x.brand ? `<div class="note">${h(x.brand)}</div>` : ""}</td><td>${h(x.vendor)}</td>
+      <td class="n">${inr(x.qtyIn)}${x.unit ? ` <span class="note">${h(x.unit)}</span>` : ""}</td><td class="n">${inr(x.used)}</td><td class="n"><b>${inr(x.left)}</b></td>
+      <td><span class="tag ${x.status.replace(" ", "")}">${x.status}</span></td><td>${h(x.location)}</td>
+      <td>${x.uses.map((u, i) => `<div>${inr(u.qty)} on ${dmy(u.date) || "?"}${u.note ? ` <span class="note">${h(u.note)}</span>` : ""}${w ? ` <a href="#" class="x" onclick="delUse('${x.key}',${i});return false" title="Remove">×</a>` : ""}</div>`).join("")}</td>
+      <td>${h(x.note)}</td></tr>`;
+    return `<h1>Inventory</h1>
+    <div class="bar">${sbox("inventory", q, "Search item, PO, vendor or location")}${term ? `<span class="note">${rows.length} matching</span>` : ""}${w ? '<button class="primary" onclick="editInv(null)">+ Add inventory</button>' : ""}</div>
+    <div class="kpis"><div class="kpi"><div class="l">Items in stock</div><div class="v">${all.length - fin.length}</div></div><div class="kpi${fin.length ? " warn" : ""}"><div class="l">Finished, to reorder</div><div class="v">${fin.length}</div></div><div class="kpi"><div class="l">Added by hand</div><div class="v">${(db.inventory || []).length}</div></div></div>
+    <table><thead><tr><th></th><th>Entry date</th><th>PO no</th><th>Item</th><th>Vendor</th><th class="n">Qty in</th><th class="n">Used</th><th class="n">Left</th><th>Status</th><th>Stored at</th><th>Usage</th><th>Note</th></tr></thead>
+    <tbody>${rows.map(row).join("") || '<tr><td colspan="12" class="note">Nothing in stock yet. Items appear here once a delivery is recorded on the Deliveries page, or add one by hand.</td></tr>'}</tbody></table>`;
   };
 
   /* ---------- LETTERHEAD ----------
