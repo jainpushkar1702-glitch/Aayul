@@ -122,7 +122,7 @@
       <td>${r.quotes.map((x, i) => `<div ${i === r.chosen ? 'style="font-weight:bold"' : ""}>${i + 1}. ${h((vendor(x.vendorId) || {}).name)} · ${h(x.brand)} · ₹${inr(x.list)} · ${Number(x.disc || 0)}% · ₹${inr(net(r, x))}</div>`).join("")}</td>
       <td>${c ? h((vendor(c.vendorId) || {}).name) + '<br><span class="note">' + h(c.brand) + "</span>" : ""}</td>
       <td class="n">${inr(net(r, c))}</td><td>${dmy(r.receivedOn)}</td>`; };
-    const poCells = (g) => { const p = po(g[0].poId); const rs = g.length > 1 ? ` rowspan="${g.length}"` : ""; return `<td class="po"${rs}>${p ? h(p.poNo) : ""}</td><td class="po"${rs}>${p ? dmy(p.date) : ""}</td><td class="po n"${rs}>${p ? inr(p.value) : ""}</td>`; };
+    const poCells = (g) => { const p = po(g[0].poId); const rs = g.length > 1 ? ` rowspan="${g.length}"` : ""; return `<td class="po"${rs}>${p ? `<a href="#" class="polink" onclick="printPo(${p.id});return false" title="Open the purchase order document">${h(p.poNo)}</a>` : ""}</td><td class="po"${rs}>${p ? dmy(p.date) : ""}</td><td class="po n"${rs}>${p ? inr(p.value) : ""}</td>`; };
     return `<h1>Requests · ${mlabel(month)}</h1>
     <div class="bar">
       <label>For month ${sel("m", [...new Set([...months, month, ...monthOpts().slice(0, 14).map(o => o.v)])].sort().map(v => ({ v, l: mlabel(v) })), month, 'onchange="go(\'requests\',{m:this.value})"')}</label>
@@ -170,7 +170,7 @@
         let poId = fd.get("poId") ? Number(fd.get("poId")) : "";
         if (fd.get("newPoNo").trim()) {
           if (db.pos.some(p => p.poNo === fd.get("newPoNo").trim())) { alert("That PO number already exists."); return false; }
-          const p = { id: nid(), poNo: fd.get("newPoNo").trim(), vendorId: qs[chIdx].vendorId, date: fd.get("newPoDate") || today(), value: Number(fd.get("newPoValue") || 0), tranches: [1, 2, 3].map(i => ({ pct: Number(fd.get(`t${i}_pct`) || 0), date: fd.get(`t${i}_date`) })).filter(t => t.pct > 0) };
+          const p = { id: nid(), poNo: fd.get("newPoNo").trim(), vendorId: qs[chIdx].vendorId, date: fd.get("newPoDate") || today(), value: Number(fd.get("newPoValue") || 0), gstRate: 18, gstIncl: true, tranches: [1, 2, 3].map(i => ({ pct: Number(fd.get(`t${i}_pct`) || 0), date: fd.get(`t${i}_date`) })).filter(t => t.pct > 0) };
           db.pos.push(p); poId = p.id;
         }
         const forMonth = fd.get("forMonth");
@@ -198,7 +198,7 @@
     <tr class="total"><td colspan="3">Total</td><td class="n">${inr(tOut)}</td><td colspan="5"></td></tr></tbody></table>
     <h2>C. Purchase orders, paid and balance ${w ? '<button onclick="editPo(null)">+ Add PO</button>' : ""}</h2>
     <table><thead><tr><th></th><th>PO no</th><th>Vendor</th><th>PO date</th><th class="n">Order value incl GST</th><th>Tranches</th><th class="n">Paid</th><th class="n">Balance</th></tr></thead><tbody>
-    ${[...db.pos].sort((a, b) => a.poNo.localeCompare(b.poNo)).map(p => { const pd = paidOnPo(p.id); return `<tr><td class="actions">${w ? `<button onclick="editPo(${p.id})">Edit</button>` : ""}</td><td>${h(p.poNo)}</td><td>${h((vendor(p.vendorId) || {}).name)}</td><td>${dmy(p.date)}</td><td class="n">${inr(p.value)}</td><td>${(p.tranches || []).map((t, i) => `<span class="${t.date && t.date <= today() && pd < p.value * (p.tranches.slice(0, i + 1).reduce((s, x) => s + x.pct, 0) / 100) - 0.5 ? "due" : ""}">${t.pct}% by ${dmy(t.date) || "?"}</span>`).join(" · ")}</td><td class="n">${inr(pd)}</td><td class="n">${inr(p.value - pd)}</td></tr>`; }).join("")}
+    ${[...db.pos].sort((a, b) => a.poNo.localeCompare(b.poNo)).map(p => { const pd = paidOnPo(p.id); return `<tr><td class="actions">${w ? `<button onclick="editPo(${p.id})">Edit</button>` : ""}<button onclick="printPo(${p.id})" title="Open the purchase order document">PO</button></td><td>${h(p.poNo)}</td><td>${h((vendor(p.vendorId) || {}).name)}</td><td>${dmy(p.date)}</td><td class="n">${inr(p.value)}</td><td>${(p.tranches || []).map((t, i) => `<span class="${t.date && t.date <= today() && pd < p.value * (p.tranches.slice(0, i + 1).reduce((s, x) => s + x.pct, 0) / 100) - 0.5 ? "due" : ""}">${t.pct}% by ${dmy(t.date) || "?"}</span>`).join(" · ")}</td><td class="n">${inr(pd)}</td><td class="n">${inr(p.value - pd)}</td></tr>`; }).join("")}
     <tr class="total"><td colspan="4">Total</td><td class="n">${inr(db.pos.reduce((s, p) => s + Number(p.value), 0))}</td><td></td><td class="n">${inr(tOut)}</td><td class="n">${inr(db.pos.reduce((s, p) => s + Number(p.value), 0) - db.paymentsOut.filter(x => x.poId).reduce((s, x) => s + Number(x.amount), 0))}</td></tr></tbody></table>
     `;
   };
@@ -220,9 +220,10 @@
     const p = id ? db.pos.find(x => x.id === id) : { poNo: "", vendorId: "", date: today(), value: "", tranches: [] };
     const t = (i) => p.tranches[i] || { pct: "", date: "" };
     modal(id ? "Edit PO " + p.poNo : "New purchase order", `<div class="grid g2">${lab("PO no", inp("poNo", p.poNo, "required"))}${lab("Vendor", sel("vendorId", vendorOpts(), p.vendorId, "required"))}${lab("PO date", inp("date", p.date, 'type="date" required'))}${lab("Order value incl GST", inp("value", p.value, 'type="number" step="any" required'))}
+      ${lab("GST rate %", inp("gstRate", p.gstRate === undefined ? 18 : p.gstRate, 'type="number" step="any"'))}${lab("Order value is", sel("gstIncl", [{ v: "1", l: "inclusive of GST" }, { v: "0", l: "before GST" }], p.gstIncl === false ? "0" : "1"))}
       ${[0, 1, 2].map(i => lab(`Tranche ${i + 1}`, `<span class="row">${inp("t" + i + "_pct", t(i).pct, 'type="number" step="any" placeholder="%" style="width:60px"')} by ${inp("t" + i + "_date", t(i).date, 'type="date"')}</span>`)).join("")}</div>
       <div class="bar"><button class="primary">Save</button><button type="button" onclick="closeModal()">Cancel</button></div>`,
-      (fd) => { if (!id) { if (db.pos.some(x => x.poNo === fd.get("poNo").trim())) { alert("That PO number already exists."); return false; } p.id = nid(); db.pos.push(p); } Object.assign(p, { poNo: fd.get("poNo").trim(), vendorId: Number(fd.get("vendorId")), date: fd.get("date"), value: Number(fd.get("value")), tranches: [0, 1, 2].map(i => ({ pct: Number(fd.get(`t${i}_pct`) || 0), date: fd.get(`t${i}_date`) })).filter(x => x.pct > 0) }); save(`PO ${p.poNo} ${id ? "edited" : "added"}`); route(); });
+      (fd) => { if (!id) { if (db.pos.some(x => x.poNo === fd.get("poNo").trim())) { alert("That PO number already exists."); return false; } p.id = nid(); db.pos.push(p); } Object.assign(p, { poNo: fd.get("poNo").trim(), vendorId: Number(fd.get("vendorId")), date: fd.get("date"), value: Number(fd.get("value")), gstRate: Number(fd.get("gstRate") === "" ? 18 : fd.get("gstRate")), gstIncl: fd.get("gstIncl") !== "0", tranches: [0, 1, 2].map(i => ({ pct: Number(fd.get(`t${i}_pct`) || 0), date: fd.get(`t${i}_date`) })).filter(x => x.pct > 0) }); save(`PO ${p.poNo} ${id ? "edited" : "added"}`); route(); });
   };
 
   pages.vendors = () => {
@@ -442,6 +443,129 @@
     if (page === "access") renderAccess();
     $("main").scrollTo(0, 0);
   }
+
+  /* ---------- PURCHASE ORDER DOCUMENT ----------
+     Swap the whole letterhead by replacing PO_LETTERHEAD below.
+     Nothing else in this file needs to change. */
+  const PO_LETTERHEAD = `<div class="lh">
+    <svg width="52" height="50" viewBox="0 0 84 80" fill="none" xmlns="http://www.w3.org/2000/svg"><path fill-rule="evenodd" clip-rule="evenodd" d="M38.1971 0C44.0414 0 48.9523 3.85325 50.344 9.06793C51.1558 12.1104 50.3135 15.8224 50.8807 19.4308C52.3934 29.0471 58.3564 37.1855 66.4612 41.5232C68.8867 42.8208 71.4537 43.3544 73.8346 44.5575C79.8559 47.6 84 53.9648 84 61.3243C84 71.6385 75.8617 80 65.8226 80C55.7834 80 47.6451 71.6385 47.6451 61.3243C47.6451 52.7541 53.2776 50.0602 53.2776 41.7138C53.2776 32.1298 45.8731 24.3867 36.7932 24.3607C29.5588 24.34 23.4477 29.2193 21.215 36.1035C19.9239 40.0838 20.3747 43.0456 21.0075 45.7079C22.1117 50.3545 23.0539 53.6425 19.9564 57.796C13.7393 66.1331 0 62.0136 0 51.2067C0 46.4242 3.03066 42.3534 7.26881 40.8228C8.64808 40.3244 9.98998 39.9524 11.3309 39.3185C17.7083 36.3033 22.6356 30.7051 24.7741 23.8673C26.9124 17.0308 24.0948 10.4916 27.8733 5.22291C30.1362 2.06751 33.9163 0 38.1974 0H38.1971Z" fill="url(#pomark)"/><defs><linearGradient id="pomark" x1="25.1341" y1="22.0895" x2="72.3695" y2="62.9458" gradientUnits="userSpaceOnUse"><stop stop-color="#54B9E3"/><stop offset="1" stop-color="#4A5E93"/></linearGradient></defs></svg>
+    <div class="lhname">Carion Biomics Pvt Ltd</div>
+  </div>`;
+
+  const CO_STATE_CODE = "07";
+  const CO_STATE_NAME = "Delhi";
+
+  const ONES = ["", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"];
+  const TENS = ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"];
+  const under100 = (n) => n < 20 ? ONES[n] : TENS[Math.floor(n / 10)] + (n % 10 ? "-" + ONES[n % 10] : "");
+  const under1000 = (n) => (n >= 100 ? ONES[Math.floor(n / 100)] + " hundred" + (n % 100 ? " and " : "") : "") + (n % 100 ? under100(n % 100) : "");
+  function numWords(num) {
+    num = Math.round(Number(num) * 100) / 100;
+    const paise = Math.round((num - Math.floor(num)) * 100);
+    let n = Math.floor(num);
+    if (n === 0 && !paise) return "Rupees zero only";
+    const parts = [];
+    const crore = Math.floor(n / 10000000); n %= 10000000;
+    const lakh = Math.floor(n / 100000); n %= 100000;
+    const thou = Math.floor(n / 1000); n %= 1000;
+    if (crore) parts.push(under1000(crore) + " crore");
+    if (lakh) parts.push(under1000(lakh) + " lakh");
+    if (thou) parts.push(under1000(thou) + " thousand");
+    if (n) parts.push(under1000(n));
+    let s = "Rupees " + parts.join(" ").replace(/\s+/g, " ").trim();
+    if (paise) s += " and " + under100(paise) + " paise";
+    return s.charAt(0).toUpperCase() + s.slice(1) + " only";
+  }
+
+  function poDoc(p) {
+    const v = vendor(p.vendorId) || {};
+    const rate = Number(p.gstRate === undefined || p.gstRate === "" ? 18 : p.gstRate);
+    const incl = p.gstIncl !== false;
+    const vState = String(v.gstin || "").trim().slice(0, 2);
+    const inter = vState && vState !== CO_STATE_CODE;
+    const items = db.requests.filter(r => r.poId === p.id && r.status !== "Cancelled");
+    const lines = items.map((r, i) => {
+      const q = chosen(r) || {};
+      const unit = (q.list === "" || q.list === null || q.list === undefined) ? 0 : Number(q.list) * (1 - Number(q.disc || 0) / 100);
+      return { n: i + 1, item: r.item, brand: q.brand || "", qty: r.qty, unit: Math.round(unit * 100) / 100, amt: net(r, q) };
+    });
+    let gross = lines.reduce((s, l) => s + l.amt, 0);
+    if (!lines.length) gross = Number(p.value || 0);
+    const taxable = incl ? Math.round((gross / (1 + rate / 100)) * 100) / 100 : gross;
+    const tax = Math.round((taxable * rate / 100) * 100) / 100;
+    const total = Math.round((taxable + tax) * 100) / 100;
+    const half = Math.round((tax / 2) * 100) / 100;
+    const row = (l) => `<tr><td class="c">${l.n}</td><td>${h(l.item)}${l.brand ? `<div class="sub">${h(l.brand)}</div>` : ""}</td><td></td><td class="c">${h(l.qty)}</td><td class="r">${inr(l.unit)}</td><td class="r">${inr(l.amt)}</td></tr>`;
+    const body = lines.length ? lines.map(row).join("") : `<tr><td class="c">1</td><td>As per purchase order</td><td></td><td class="c">1</td><td class="r">${inr(gross)}</td><td class="r">${inr(gross)}</td></tr>`;
+    const taxRows = inter
+      ? `<tr><td>IGST @ ${rate}%</td><td class="r">${inr(tax)}</td></tr>`
+      : `<tr><td>CGST @ ${rate / 2}%</td><td class="r">${inr(half)}</td></tr><tr><td>SGST @ ${rate / 2}%</td><td class="r">${inr(tax - half)}</td></tr>`;
+    const mismatch = lines.length && Math.abs(total - Number(p.value || 0)) > 1;
+    const tr = (p.tranches || []).map((t, i) => `<div>${t.pct}% &nbsp;·&nbsp; ${inr(Math.round(total * t.pct) / 100)} &nbsp;·&nbsp; by ${dmy(t.date) || "date to be agreed"}</div>`).join("");
+    return `<!doctype html><html><head><meta charset="utf-8"><title>PO ${h(p.poNo)}</title><style>
+      @page{size:A4;margin:16mm 14mm}
+      *{box-sizing:border-box}
+      body{font:12px/1.5 Calibri,"Segoe UI",system-ui,sans-serif;color:#15181f;margin:0}
+      .sheet{max-width:182mm;margin:0 auto}
+      @media screen{body{background:#eef0f4;padding:30px 16px 60px}.sheet{background:#fff;padding:18mm 15mm;box-shadow:0 1px 3px rgba(0,0,0,.14)}}
+      @media print{body{background:#fff;padding:0}.sheet{max-width:none;padding:0;box-shadow:none}}
+      .lh{display:flex;align-items:center;gap:11px;padding-bottom:10px;border-bottom:2px solid #4A5E93}
+      .lhname{font-size:19px;font-weight:600;letter-spacing:.2px}
+      h1{font-size:14px;letter-spacing:2.4px;text-transform:uppercase;text-align:center;margin:18px 0 16px;font-weight:600}
+      .meta{display:flex;justify-content:space-between;font-size:12px;margin-bottom:14px}
+      .two{display:flex;gap:26px;margin-bottom:16px}
+      .two > div{flex:1;border:1px solid #d9dde6;padding:9px 11px}
+      .cap{font-size:9.5px;letter-spacing:1.1px;text-transform:uppercase;color:#71798c;margin-bottom:4px}
+      .nm{font-weight:600}
+      table{width:100%;border-collapse:collapse;font-size:11.5px}
+      th{background:#eef1f6;text-align:left;padding:6px 8px;border:1px solid #d9dde6;font-weight:600;font-size:10px;letter-spacing:.6px;text-transform:uppercase}
+      td{padding:7px 8px;border:1px solid #d9dde6;vertical-align:top}
+      td.c{text-align:center}td.r{text-align:right}
+      .sub{color:#71798c;font-size:10.5px;margin-top:2px}
+      .tot{width:265px;margin-left:auto;margin-top:-1px}
+      .tot td{border:none;border-bottom:1px solid #eceef3;padding:5px 8px}
+      .tot tr:last-child td{border-bottom:none;border-top:1.5px solid #15181f;font-weight:600;font-size:13px;padding-top:7px}
+      .words{margin-top:12px;font-size:11.5px}
+      .words b{font-weight:600}
+      .sched{margin-top:18px;font-size:11.5px}
+      .sched .cap{margin-bottom:5px}
+      .sign{margin-top:46px;text-align:right;font-size:11.5px}
+      .sigline{display:block;border-top:1px solid #15181f;padding-top:5px;margin:54px 0 0 auto;width:200px;text-align:center}
+      .foot{margin-top:26px;padding-top:9px;border-top:1px solid #eceef3;font-size:9.5px;color:#8b92a3;text-align:center}
+      @media print{.noprint{display:none}}
+      .noprint{position:fixed;top:12px;right:12px;display:flex;gap:8px}
+      .noprint button{font:12px Calibri,system-ui;padding:8px 15px;border:1px solid #4A5E93;background:#4A5E93;color:#fff;border-radius:5px;cursor:pointer}
+      .noprint button.g{background:#fff;color:#4A5E93}
+      .warn{background:#FFF8E8;border:1px solid #E8C97A;color:#6B4E0E;padding:9px 12px;border-radius:5px;font-size:11.5px;margin-bottom:16px}
+    </style></head><body>
+    <div class="noprint"><button onclick="window.print()">Save as PDF</button><button class="g" onclick="window.close()">Close</button></div>
+    <div class="sheet">
+    ${mismatch ? `<div class="warn noprint"><b>Check this before sending.</b> The items on this PO add up to ${inr(total)}, but the order value recorded in the tracker is ${inr(Number(p.value || 0))}, a difference of ${inr(Math.abs(total - Number(p.value || 0)))}. This note does not print.</div>` : ""}
+    ${PO_LETTERHEAD}
+    <h1>Purchase Order</h1>
+    <div class="meta"><div><b>PO no:</b> ${h(p.poNo)}</div><div><b>Date:</b> ${dmy(p.date)}</div></div>
+    <div class="two">
+      <div><div class="cap">Vendor</div><div class="nm">${h(v.name || "")}</div>${v.gstin ? `<div>GSTIN: ${h(v.gstin)}</div>` : ""}${v.contact ? `<div>${h(v.contact)}</div>` : ""}</div>
+      <div><div class="cap">Bill and ship to</div><div class="nm">Carion Biomics Pvt Ltd</div><div>Place of supply: ${CO_STATE_NAME} (${CO_STATE_CODE})</div></div>
+    </div>
+    <table><thead><tr><th style="width:34px">#</th><th>Description</th><th style="width:74px">HSN / SAC</th><th style="width:48px">Qty</th><th style="width:88px">Rate</th><th style="width:98px">Amount</th></tr></thead><tbody>${body}</tbody></table>
+    <table class="tot"><tr><td>Taxable value</td><td class="r">${inr(taxable)}</td></tr>${taxRows}<tr><td>Total</td><td class="r">${inr(total)}</td></tr></table>
+    <div class="words"><b>Amount in words:</b> ${h(numWords(total))}</div>
+    ${tr ? `<div class="sched"><div class="cap">Payment schedule</div>${tr}</div>` : ""}
+    <div class="sign">For <b>Carion Biomics Pvt Ltd</b><div class="sigline">Authorised signatory</div></div>
+    <div class="foot">This purchase order is issued subject to the quoted prices and delivery terms agreed with the vendor.</div>
+    </div></body></html>`;
+  }
+
+  window.printPo = (id) => {
+    const p = po(id);
+    if (!p) return;
+    const w = window.open("", "_blank");
+    if (!w) { alert("Your browser blocked the popup. Allow popups for this site and try again."); return; }
+    w.document.write(poDoc(p));
+    w.document.close();
+  };
+
   window.toggleSide = () => { const c = $(".shell").classList.toggle("collapsed"); localStorage.setItem("aayul-side", c ? "1" : "0"); };
   if (localStorage.getItem("aayul-side") === "1") $(".shell").classList.add("collapsed");
   window.addEventListener("hashchange", route);
