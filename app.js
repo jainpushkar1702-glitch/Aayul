@@ -169,8 +169,8 @@
         ${lab("Existing PO", sel("poId", poOpts(), r.poId))}
         ${lab("Expected on", inp("expectedOn", r.expectedOn, 'type="date"'))}
         ${lab("Delivery status", sel("delivery", DSTAT.map(v => ({ v, l: v })), r.delivery || ""))}
-        ${lab("Qty received", inp("qtyRecd", r.qtyRecd, 'type="number" step="any"'))}
-        ${lab("Received on", inp("receivedOn", r.receivedOn, 'type="date"'))}
+        ${lab("Qty received", inp("qtyRecd", r.qtyRecd, 'type="number" step="any"' + ((r.recd || []).length ? ' readonly title="Recorded delivery by delivery on the Deliveries page"' : "")))}
+        ${lab("Received on", inp("receivedOn", r.receivedOn, 'type="date"' + ((r.recd || []).length ? ' readonly title="Recorded delivery by delivery on the Deliveries page"' : "")))}
       </div>
       <details><summary>Or raise a new PO for this item</summary><div class="grid">
         ${lab("PO no", inp("newPoNo", "", 'placeholder="CBPL/PO/2026-27/007"'))}${lab("PO date", inp("newPoDate", today(), 'type="date"'))}${lab("Order value incl GST", inp("newPoValue", "", 'type="number" step="any"'))}
@@ -190,7 +190,7 @@
         }
         const forMonth = fd.get("forMonth");
         if (!id) { const pre = mlabel(forMonth).slice(0, 3).toUpperCase(); const n = db.requests.filter(x => x.reqNo.startsWith(pre + "-")).reduce((m, x) => Math.max(m, Number(x.reqNo.split("-")[1]) || 0), 0) + 1; r.id = nid(); r.reqNo = `${pre}-${String(n).padStart(2, "0")}`; db.requests.push(r); }
-        Object.assign(r, { status: fd.get("status"), forMonth, subcat: fd.get("subcat"), item: fd.get("item").trim(), qty: Number(fd.get("qty")), hsn: fd.get("hsn").trim(), gst: Number(fd.get("gst")), expectedOn: fd.get("expectedOn"), delivery: fd.get("delivery"), qtyRecd: fd.get("qtyRecd"), purpose: fd.get("purpose").trim(), quotes: qs, chosen: chIdx, why: fd.get("why").trim(), poId, receivedOn: fd.get("receivedOn") });
+        Object.assign(r, { status: fd.get("status"), forMonth, subcat: fd.get("subcat"), item: fd.get("item").trim(), qty: Number(fd.get("qty")), hsn: fd.get("hsn").trim(), gst: Number(fd.get("gst")), expectedOn: fd.get("expectedOn"), delivery: fd.get("delivery"), qtyRecd: fd.get("qtyRecd"), purpose: fd.get("purpose").trim(), quotes: qs, chosen: chIdx, why: fd.get("why").trim(), poId, receivedOn: fd.get("receivedOn") }); if (!(r.recd || []).length && Number(r.qtyRecd) > 0) { r.recd = [{ date: r.receivedOn || today(), qty: Number(r.qtyRecd) }]; } if ((r.recd || []).length) syncRecd(r);
         save(`${id ? "Edited" : "Added"} ${r.reqNo}`); go("requests", { m: forMonth });
       }, true);
   };
@@ -567,16 +567,33 @@
 
   /* ---------- DELIVERIES ---------- */
   const DSTAT = ["Not ordered", "Ordered", "Dispatched", "Part received", "Received"];
-  const dstat = (r) => r.delivery || (r.receivedOn ? "Received" : (r.poId ? "Ordered" : "Not ordered"));
+  // delivery log: each item can arrive in several lots; r.recd = [{date, qty, note}]
+  const recdLog = (r) => r.recd || (Number(r.qtyRecd) > 0 ? [{ date: r.receivedOn || "", qty: Number(r.qtyRecd) }] : []);
+  const recdQty = (r) => recdLog(r).reduce((s, x) => s + Number(x.qty || 0), 0);
+  const syncRecd = (r) => { const log = r.recd || []; const q = log.reduce((s, x) => s + Number(x.qty || 0), 0); r.qtyRecd = q || ""; r.receivedOn = log.length ? log.map(x => x.date).sort().pop() : ""; if (q >= Number(r.qty || 0) && q > 0) r.delivery = "Received"; else if (q > 0) r.delivery = "Part received"; else if (r.delivery === "Received" || r.delivery === "Part received") r.delivery = ""; };
+  const dstat = (r) => { const q = recdQty(r); if (q > 0) return q >= Number(r.qty || 0) ? "Received" : "Part received"; return r.delivery || (r.poId ? "Ordered" : "Not ordered"); };
   const dlate = (r) => { const s = dstat(r); return s !== "Received" && r.expectedOn && r.expectedOn < today(); };
 
   window.setDelivery = async (id, field, val) => {
     const r = db.requests.find(x => x.id === id); if (!r || !canWrite()) return;
-    r[field] = val;
-    if (field === "delivery" && val === "Received" && !r.receivedOn) r.receivedOn = today();
-    if (field === "delivery" && val !== "Received" && val !== "Part received") r.receivedOn = "";
+    if (field === "delivery") {
+      if (recdQty(r) > 0 && val !== dstat(r)) { alert("This item already has deliveries recorded. Remove them (× next to each lot) to change the status."); route(); return; }
+      if (val === "Received") { r.recd = [{ date: today(), qty: Number(r.qty || 0) }]; syncRecd(r); }
+      else { r.delivery = val; r.receivedOn = ""; }
+    } else r[field] = val;
     await save(`${r.reqNo} delivery ${field === "delivery" ? val : field + " " + val}`);
     route();
+  };
+  window.addRecd = (id) => {
+    const r = db.requests.find(x => x.id === id); if (!r || !canWrite()) return;
+    const left = Math.max(0, Number(r.qty || 0) - recdQty(r));
+    modal(`${r.reqNo} · ${r.item}`, `<div class="grid g2">${lab("Received on", inp("date", today(), 'type="date" required'))}${lab(`Qty received (${inr(left)} still to come)`, inp("qty", left || "", 'type="number" step="any" min="0" required'))}${lab("Note", inp("note", "", 'placeholder="Challan no, condition, shortfall"'), "w2")}</div><div class="bar"><button class="primary">Save</button><button type="button" onclick="closeModal()">Cancel</button></div>`,
+      (fd) => { const qty = Number(fd.get("qty")); if (!(qty > 0)) { alert("Enter the quantity that arrived."); return false; } r.recd = recdLog(r).slice(); r.recd.push({ date: fd.get("date"), qty, note: fd.get("note").trim() }); syncRecd(r); save(`${r.reqNo} received ${inr(qty)} of ${inr(r.qty)}`); route(); });
+  };
+  window.delRecd = async (id, i) => {
+    const r = db.requests.find(x => x.id === id); if (!r || !canWrite()) return;
+    r.recd = recdLog(r).slice(); const x = r.recd.splice(i, 1)[0]; if (!x) return; syncRecd(r);
+    await save(`${r.reqNo} removed a delivery of ${inr(x.qty)}`); route();
   };
 
   pages.deliveries = (q = {}) => {
@@ -594,14 +611,14 @@
       <td>${h(r.reqNo)}</td><td>${h(p.poNo || "")}</td><td>${h((vendor(c.vendorId) || {}).name || "")}</td>
       <td>${h(r.item)}<div class="note">${h(c.brand || "")}</div></td>
       <td class="n">${h(r.qty)}</td>
-      <td class="n">${w ? `<input type="number" step="any" style="width:68px" value="${h(r.qtyRecd ?? "")}" onchange="setDelivery(${r.id},'qtyRecd',this.value)">` : h(r.qtyRecd ?? "")}</td>
+      <td class="n">${inr(recdQty(r))} of ${inr(r.qty)}${w && dstat(r) !== "Received" ? ` <button onclick="addRecd(${r.id})" title="Record a delivery">+</button>` : ""}</td>
       <td>${w ? `<input type="date" value="${h(r.expectedOn || "")}" onchange="setDelivery(${r.id},'expectedOn',this.value)">` : dmy(r.expectedOn)}</td>
-      <td>${sel2(r)}</td><td>${dmy(r.receivedOn)}</td>
+      <td>${sel2(r)}</td><td>${recdLog(r).map((x, i) => `<div>${inr(x.qty)} on ${dmy(x.date) || "?"}${x.note ? ` <span class="note">${h(x.note)}</span>` : ""}${w ? ` <a href="#" class="x" onclick="delRecd(${r.id},${i});return false" title="Remove this lot">×</a>` : ""}</div>`).join("")}</td>
       ${docCell("challan", "req", r.id)}</tr>`; };
     return `<h1>Deliveries</h1>
     <div class="bar">${sbox("deliveries", q, "Search PO, item or vendor")}${term ? `<span class="note">${rows.length} matching</span>` : ""}</div>
     <div class="kpis"><div class="kpi"><div class="l">Still to arrive</div><div class="v">${open.length}</div></div><div class="kpi${late.length ? " warn" : ""}"><div class="l">Overdue</div><div class="v">${late.length}</div></div><div class="kpi"><div class="l">Received</div><div class="v">${rows.length - open.length}</div></div></div>
-    <table><thead><tr><th>Req no</th><th>PO no</th><th>Vendor</th><th>Item</th><th class="n">Qty</th><th class="n">Received</th><th>Expected</th><th>Status</th><th>Received on</th><th>Challan</th></tr></thead>
+    <table><thead><tr><th>Req no</th><th>PO no</th><th>Vendor</th><th>Item</th><th class="n">Qty</th><th class="n">Received</th><th>Expected</th><th>Status</th><th>Lots received</th><th>Challan</th></tr></thead>
     <tbody>${rows.map(row).join("") || '<tr><td colspan="10" class="note">Nothing ordered yet.</td></tr>'}</tbody></table>`;
   };
 
