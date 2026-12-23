@@ -378,10 +378,12 @@
     const schDue30 = sch.filter(x => x.date <= d30).reduce((s, x) => s + Number(x.amount), 0);
     const allDue = [...rows.map(r => ({ date: r.date, open: r.open })), ...sch.map(x => ({ date: x.date, open: Number(x.amount) }))].filter(x => x.date).sort((a, b) => a.date.localeCompare(b.date));
     let run2 = 0, needBy2 = ""; for (const r of allDue) { run2 += r.open; if (run2 > cash) { needBy2 = r.date; break; } }
+    const due7 = rows.filter(r => r.date && r.date <= w7).reduce((s, r) => s + r.open, 0);
+    const awaitPo = Math.round(db.requests.filter(r => r.status === "Active" && !r.poId).reduce((s, r) => s + estValue(r), 0) * 100) / 100;
     const short2 = Math.max(0, due30 + schDue30 - cash);
     const w = canWrite();
     return `<h1>Due · payments coming up</h1>
-    <div class="kpis"><div class="kpi"><div class="l">Cash in hand today</div><div class="v">₹${inr(cash)}</div></div><div class="kpi"><div class="l">Due in next 30 days</div><div class="v">₹${inr(due30)}</div></div><div class="kpi"><div class="l">Salaries and other scheduled, 30 days</div><div class="v">₹${inr(schDue30)}</div></div><div class="kpi"><div class="l">Sitting with vendors</div><div class="v">₹${inr(heldTotal())}</div></div><div class="kpi ${short2 ? "warn" : ""}"><div class="l">Top-up needed</div><div class="v">₹${inr(short2)}</div></div></div>
+    <div class="kpis"><div class="kpi"><div class="l">Cash in hand today</div><div class="v">₹${inr(cash)}</div></div><div class="kpi"><div class="l">Due in next 30 days</div><div class="v">₹${inr(due30)}</div></div><div class="kpi"><div class="l">Due in next 7 days</div><div class="v">₹${inr(due7)}</div></div><div class="kpi"><div class="l">Salaries and other scheduled, 30 days</div><div class="v">₹${inr(schDue30)}</div></div><div class="kpi"><div class="l">New procurement awaiting PO</div><div class="v">₹${inr(awaitPo)}</div></div></div>
     <h2>Salaries and other scheduled payments ${w ? '<button onclick="editSched(null)">+ Add</button>' : ""}</h2>
     <div class="card"><table><thead><tr><th></th><th>Due date</th><th>Payee</th><th>Category</th><th>Note</th><th class="n">Amount</th></tr></thead><tbody>
     ${sch.length ? "" : '<tr><td colspan="6" class="note">Nothing scheduled</td></tr>'}
