@@ -123,7 +123,9 @@
     const month = q.m || months[months.length - 1] || "2026-12";
     const term = (q.s || "").trim().toLowerCase();
     const hit = (r) => { const p = po(r.poId); return hits(term, r.item, r.reqNo, r.subcat, p && p.poNo, ...r.quotes.map(x => x.brand)); };
-    const rows = db.requests.filter(r => term ? hit(r) : r.forMonth === month).sort((a, b) => a.reqNo.localeCompare(b.reqNo));
+    const fil = q.v || "";
+    const pass = (r) => fil === "active" ? r.status === "Active" : fil === "cancelled" ? r.status === "Cancelled" : fil === "onpo" ? !!r.poId : true;
+    const rows = db.requests.filter(r => (term ? hit(r) : r.forMonth === month) && pass(r)).sort((a, b) => a.reqNo.localeCompare(b.reqNo));
     const active = rows.filter(r => r.status === "Active");
     const sumNet = active.reduce((s, r) => s + net(r, chosen(r)), 0);
     // group items under their PO: groups keep the order of their first item; items without a PO stand alone
@@ -138,7 +140,7 @@
       <td>${c ? h((vendor(c.vendorId) || {}).name) + '<br><span class="note">' + h(c.brand) + "</span>" : ""}</td>
       <td class="n">${inr(net(r, c))}</td><td>${dmy(r.receivedOn)}</td>`; };
     const poCells = (g) => { const p = po(g[0].poId); const rs = g.length > 1 ? ` rowspan="${g.length}"` : ""; return `<td class="po"${rs}>${p ? `<a href="#" class="polink" onclick="printPo(${p.id});return false" title="Open the purchase order document">${h(p.poNo)}</a>` : ""}</td><td class="po"${rs}>${p ? dmy(p.date) : ""}</td><td class="po n"${rs}>${p ? inr(poValue(p)) : ""}</td>`; };
-    const viewSel = `<select onchange="go('requests',this.value==='po'?{v:'po'}:{m:'${month}'})"><option value="">This month</option><option value="po"${q.v === "po" ? " selected" : ""}>Awaiting PO</option></select>`;
+    const viewSel = `<select onchange="go('requests',this.value==='po'?{v:'po'}:{m:'${month}',v:this.value})"><option value=""${fil === "" ? " selected" : ""}>All items</option><option value="active"${fil === "active" ? " selected" : ""}>Active only</option><option value="cancelled"${fil === "cancelled" ? " selected" : ""}>Cancelled</option><option value="po"${fil === "po" ? " selected" : ""}>Awaiting PO</option><option value="onpo"${fil === "onpo" ? " selected" : ""}>On a PO</option></select>`;
     if (q.v === "po") {
       const wait = db.requests.filter(r => r.status === "Active" && !r.poId && (!term || hit(r))).sort((a, b) => a.reqNo.localeCompare(b.reqNo));
       const tot = Math.round(wait.reduce((s, r) => s + estValue(r), 0) * 100) / 100;
@@ -158,8 +160,8 @@
     <div class="bar">
       <label>For month ${sel("m", [...new Set([...months, month, ...monthOpts().slice(0, 14).map(o => o.v)])].sort().map(v => ({ v, l: mlabel(v) })), month, 'onchange="go(\'requests\',{m:this.value})"')}</label>
       ${viewSel}
-      ${sbox("requests", { m: month, s: q.s }, "Search PO or item")}
-      <span class="note">${term ? `${rows.length} matching across all months` : `${active.length} active items · chosen net ₹${inr(sumNet)}`}</span>
+      ${sbox("requests", { m: month, v: q.v, s: q.s }, "Search PO or item")}
+      <span class="note">${term ? `${rows.length} matching across all months` : fil ? `${rows.length} shown · chosen net ₹${inr(sumNet)}` : `${active.length} active items · chosen net ₹${inr(sumNet)}`}</span>
       ${w ? `<button class="primary" onclick="editRequest(null,'${month}')">+ New request</button>` : ""}
     </div>
     <table><thead><tr><th>PO no</th><th>PO date</th><th class="n">Order value incl GST</th><th></th><th>Req no</th><th>Status</th><th>Sub-category</th><th>Item</th><th class="n">Qty</th><th>Purpose</th><th>Quotations (vendor · brand · list · disc · net)</th><th>Chosen</th><th class="n">Chosen net</th><th>Received</th></tr></thead>
