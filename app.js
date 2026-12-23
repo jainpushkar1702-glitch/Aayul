@@ -12,6 +12,9 @@
   const vendor = (id) => db.vendors.find(v => v.id === Number(id));
   const po = (id) => db.pos.find(p => p.id === Number(id));
   const poRate = (p) => (p.gstRate === undefined || p.gstRate === "" ? 5 : Number(p.gstRate));
+  const poDue = (p) => Math.max(0, poValue(p) - paidOnPo(p.id));
+  const poHeld = (p) => Math.max(0, paidOnPo(p.id) - poValue(p));
+  const heldTotal = () => Math.round(db.pos.reduce((s, p) => s + poHeld(p), 0) * 100) / 100;
   const poValue = (p) => { if (!p) return 0; const all = db.requests.filter(r => r.poId === p.id); if (!all.length) return Number(p.value || 0); return Math.round(all.filter(r => r.status !== "Cancelled").reduce((s, r) => { const g = (r.gst === undefined || r.gst === "") ? poRate(p) : Number(r.gst); return s + net(r, chosen(r)) * (1 + g / 100); }, 0) * 100) / 100; };
   const cat = (sub) => (db.subcategories.find(s => s.name === sub) || {}).category || "";
   const net = (r, q) => q && q.list !== "" && q.list !== null ? Math.round(Number(r.qty) * Number(q.list) * (1 - Number(q.disc || 0) / 100) * 100) / 100 : 0;
@@ -257,8 +260,8 @@
     return `<h1>Vendors</h1>
     <div class="bar">${sbox("vendors", q, "Search vendor")}${term ? `<span class="note">${vlist.length} matching</span>` : ""}${w ? '<button class="primary" onclick="editVendor(null)">+ Add vendor</button>' : ""}</div>
     <h2>Vendor list</h2>
-    <table><thead><tr><th></th><th>Vendor</th><th>GSTIN</th><th>Contact</th><th>Notes</th><th class="n">POs</th><th class="n">Paid to date</th><th class="n">Balance</th></tr></thead><tbody>
-    ${vlist.map(v => { const vpaid = db.paymentsOut.filter(p => p.vendorId === v.id).reduce((s, p) => s + Number(p.amount), 0); const vordered = db.pos.filter(p => p.vendorId === v.id).reduce((s, p) => s + poValue(p), 0); return `<tr><td class="actions">${w ? `<button onclick="editVendor(${v.id})">Edit</button>` : ""}</td><td>${h(v.name)}</td><td>${h(v.gstin)}</td><td>${h(v.contact)}</td><td>${h(v.notes)}</td><td class="n">${db.pos.filter(p => p.vendorId === v.id).length}</td><td class="n">${inr(vpaid)}</td><td class="n">${inr(Math.round((vordered - vpaid) * 100) / 100)}</td></tr>`; }).join("")}</tbody></table>
+    <table><thead><tr><th></th><th>Vendor</th><th>GSTIN</th><th>Contact</th><th>Notes</th><th class="n">POs</th><th class="n">Paid to date</th><th class="n">Balance due</th><th class="n">With vendor</th></tr></thead><tbody>
+    ${vlist.map(v => { const vpos = db.pos.filter(p => p.vendorId === v.id); const r2 = (x) => Math.round(x * 100) / 100; const vpaid = db.paymentsOut.filter(p => p.vendorId === v.id).reduce((s, p) => s + Number(p.amount), 0); const vdue = r2(vpos.reduce((s, p) => s + poDue(p), 0)); const vheld = r2(vpos.reduce((s, p) => s + poHeld(p), 0)); return `<tr><td class="actions">${w ? `<button onclick="editVendor(${v.id})">Edit</button>` : ""}</td><td>${h(v.name)}</td><td>${h(v.gstin)}</td><td>${h(v.contact)}</td><td>${h(v.notes)}</td><td class="n">${vpos.length}</td><td class="n">${inr(vpaid)}</td><td class="n">${inr(vdue)}</td><td class="n">${vheld ? `<b>${inr(vheld)}</b>` : "0"}</td></tr>`; }).join("")}</tbody></table>
     <h2>Credit ledger ${w ? '<button onclick="editCredit(null)">+ Record credit</button>' : ""}</h2>
     <table><thead><tr><th></th><th>Date</th><th>Vendor</th><th>Against PO</th><th class="n">Paid on this PO</th><th class="n">Kept by vendor</th><th class="n">Credit</th><th>Reason</th><th>Status</th><th>Adjusted against</th><th>Adjusted on</th></tr></thead><tbody>
     ${db.credits.length ? "" : '<tr><td colspan="11" class="note">No credits recorded</td></tr>'}
@@ -357,7 +360,7 @@
     const short2 = Math.max(0, due30 + schDue30 - cash);
     const w = canWrite();
     return `<h1>Due · payments coming up</h1>
-    <div class="kpis"><div class="kpi"><div class="l">Cash in hand today</div><div class="v">₹${inr(cash)}</div></div><div class="kpi"><div class="l">Due in next 30 days</div><div class="v">₹${inr(due30)}</div></div><div class="kpi"><div class="l">Salaries and other scheduled, 30 days</div><div class="v">₹${inr(schDue30)}</div></div><div class="kpi ${short2 ? "warn" : ""}"><div class="l">Top-up needed</div><div class="v">₹${inr(short2)}</div></div></div>
+    <div class="kpis"><div class="kpi"><div class="l">Cash in hand today</div><div class="v">₹${inr(cash)}</div></div><div class="kpi"><div class="l">Due in next 30 days</div><div class="v">₹${inr(due30)}</div></div><div class="kpi"><div class="l">Salaries and other scheduled, 30 days</div><div class="v">₹${inr(schDue30)}</div></div><div class="kpi"><div class="l">Sitting with vendors</div><div class="v">₹${inr(heldTotal())}</div></div><div class="kpi ${short2 ? "warn" : ""}"><div class="l">Top-up needed</div><div class="v">₹${inr(short2)}</div></div></div>
     <h2>Salaries and other scheduled payments ${w ? '<button onclick="editSched(null)">+ Add</button>' : ""}</h2>
     <div class="card"><table><thead><tr><th></th><th>Due date</th><th>Payee</th><th>Category</th><th>Note</th><th class="n">Amount</th></tr></thead><tbody>
     ${sch.length ? "" : '<tr><td colspan="6" class="note">Nothing scheduled</td></tr>'}
