@@ -12,7 +12,7 @@
   const vendor = (id) => db.vendors.find(v => v.id === Number(id));
   const po = (id) => db.pos.find(p => p.id === Number(id));
   const poRate = (p) => (p.gstRate === undefined || p.gstRate === "" ? 5 : Number(p.gstRate));
-  const poValue = (p) => { if (!p) return 0; const items = db.requests.filter(r => r.poId === p.id && r.status !== "Cancelled"); if (!items.length) return Number(p.value || 0); return Math.round(items.reduce((s, r) => { const g = (r.gst === undefined || r.gst === "") ? poRate(p) : Number(r.gst); return s + net(r, chosen(r)) * (1 + g / 100); }, 0) * 100) / 100; };
+  const poValue = (p) => { if (!p) return 0; const all = db.requests.filter(r => r.poId === p.id); if (!all.length) return Number(p.value || 0); return Math.round(all.filter(r => r.status !== "Cancelled").reduce((s, r) => { const g = (r.gst === undefined || r.gst === "") ? poRate(p) : Number(r.gst); return s + net(r, chosen(r)) * (1 + g / 100); }, 0) * 100) / 100; };
   const cat = (sub) => (db.subcategories.find(s => s.name === sub) || {}).category || "";
   const net = (r, q) => q && q.list !== "" && q.list !== null ? Math.round(Number(r.qty) * Number(q.list) * (1 - Number(q.disc || 0) / 100) * 100) / 100 : 0;
   const chosen = (r) => r.quotes[r.chosen] || null;
