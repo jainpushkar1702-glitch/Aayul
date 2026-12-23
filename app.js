@@ -257,8 +257,8 @@
     return `<h1>Vendors</h1>
     <div class="bar">${sbox("vendors", q, "Search vendor")}${term ? `<span class="note">${vlist.length} matching</span>` : ""}${w ? '<button class="primary" onclick="editVendor(null)">+ Add vendor</button>' : ""}</div>
     <h2>Vendor list</h2>
-    <table><thead><tr><th></th><th>Vendor</th><th>GSTIN</th><th>Contact</th><th>Notes</th><th class="n">POs</th><th class="n">Paid to date</th></tr></thead><tbody>
-    ${vlist.map(v => `<tr><td class="actions">${w ? `<button onclick="editVendor(${v.id})">Edit</button>` : ""}</td><td>${h(v.name)}</td><td>${h(v.gstin)}</td><td>${h(v.contact)}</td><td>${h(v.notes)}</td><td class="n">${db.pos.filter(p => p.vendorId === v.id).length}</td><td class="n">${inr(db.paymentsOut.filter(p => p.vendorId === v.id).reduce((s, p) => s + Number(p.amount), 0))}</td></tr>`).join("")}</tbody></table>
+    <table><thead><tr><th></th><th>Vendor</th><th>GSTIN</th><th>Contact</th><th>Notes</th><th class="n">POs</th><th class="n">Paid to date</th><th class="n">Balance</th></tr></thead><tbody>
+    ${vlist.map(v => { const vpaid = db.paymentsOut.filter(p => p.vendorId === v.id).reduce((s, p) => s + Number(p.amount), 0); const vordered = db.pos.filter(p => p.vendorId === v.id).reduce((s, p) => s + poValue(p), 0); return `<tr><td class="actions">${w ? `<button onclick="editVendor(${v.id})">Edit</button>` : ""}</td><td>${h(v.name)}</td><td>${h(v.gstin)}</td><td>${h(v.contact)}</td><td>${h(v.notes)}</td><td class="n">${db.pos.filter(p => p.vendorId === v.id).length}</td><td class="n">${inr(vpaid)}</td><td class="n">${inr(Math.round((vordered - vpaid) * 100) / 100)}</td></tr>`; }).join("")}</tbody></table>
     <h2>Credit ledger ${w ? '<button onclick="editCredit(null)">+ Record credit</button>' : ""}</h2>
     <table><thead><tr><th></th><th>Date</th><th>Vendor</th><th>Against PO</th><th class="n">Paid on this PO</th><th class="n">Kept by vendor</th><th class="n">Credit</th><th>Reason</th><th>Status</th><th>Adjusted against</th><th>Adjusted on</th></tr></thead><tbody>
     ${db.credits.length ? "" : '<tr><td colspan="11" class="note">No credits recorded</td></tr>'}
