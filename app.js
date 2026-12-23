@@ -12,6 +12,9 @@
   const vendor = (id) => db.vendors.find(v => v.id === Number(id));
   const po = (id) => db.pos.find(p => p.id === Number(id));
   const poRate = (p) => (p.gstRate === undefined || p.gstRate === "" ? 5 : Number(p.gstRate));
+  const reqGst = (r) => (r.gst === undefined || r.gst === "" ? 5 : Number(r.gst));
+  const estValue = (r) => Math.round(net(r, chosen(r)) * (1 + reqGst(r) / 100) * 100) / 100;
+  const nextPoNo = () => { const ps = db.pos.map(x => x.poNo).filter(Boolean).sort(); if (!ps.length) return ""; const m = ps[ps.length - 1].match(/^(.*?)(\d+)$/); return m ? m[1] + String(Number(m[2]) + 1).padStart(m[2].length, "0") : ""; };
   const poDue = (p) => Math.max(0, poValue(p) - paidOnPo(p.id));
   const poHeld = (p) => Math.max(0, paidOnPo(p.id) - poValue(p));
   const heldTotal = () => Math.round(db.pos.reduce((s, p) => s + poHeld(p), 0) * 100) / 100;
@@ -135,9 +138,26 @@
       <td>${c ? h((vendor(c.vendorId) || {}).name) + '<br><span class="note">' + h(c.brand) + "</span>" : ""}</td>
       <td class="n">${inr(net(r, c))}</td><td>${dmy(r.receivedOn)}</td>`; };
     const poCells = (g) => { const p = po(g[0].poId); const rs = g.length > 1 ? ` rowspan="${g.length}"` : ""; return `<td class="po"${rs}>${p ? `<a href="#" class="polink" onclick="printPo(${p.id});return false" title="Open the purchase order document">${h(p.poNo)}</a>` : ""}</td><td class="po"${rs}>${p ? dmy(p.date) : ""}</td><td class="po n"${rs}>${p ? inr(poValue(p)) : ""}</td>`; };
+    const viewSel = `<select onchange="go('requests',this.value==='po'?{v:'po'}:{m:'${month}'})"><option value="">This month</option><option value="po"${q.v === "po" ? " selected" : ""}>Awaiting PO</option></select>`;
+    if (q.v === "po") {
+      const wait = db.requests.filter(r => r.status === "Active" && !r.poId && (!term || hit(r))).sort((a, b) => a.reqNo.localeCompare(b.reqNo));
+      const tot = Math.round(wait.reduce((s, r) => s + estValue(r), 0) * 100) / 100;
+      const noPrice = wait.filter(r => { const c = chosen(r); return !c || c.list === "" || c.list === undefined; }).length;
+      return `<h1>Requests · awaiting PO</h1>
+    <div class="bar">
+      ${viewSel}
+      ${sbox("requests", { v: "po", s: q.s }, "Search item or vendor")}
+      <span class="note">${wait.length} items awaiting a PO · ₹${inr(tot)} incl GST${noPrice ? ` · ${noPrice} without a price` : ""}</span>
+      ${w ? `<button class="primary" onclick="editRequest(null,'${month}')">+ New request</button>` : ""}
+    </div>
+    <table><thead><tr><th></th><th>Req no</th><th>Sub-category</th><th>Item</th><th class="n">Qty</th><th>Chosen vendor</th><th class="n">Est. rate</th><th class="n">GST</th><th class="n">Est. value</th><th>Status</th></tr></thead>
+    <tbody>${wait.map(r => { const c = chosen(r) || {}; const rate = (c.list === "" || c.list === undefined) ? "" : Number(c.list) * (1 - Number(c.disc || 0) / 100); return `<tr><td class="actions">${w ? `<button onclick="editRequest(${r.id})">Edit</button><button onclick="raisePo(${r.id})">Raise PO</button>` : ""}</td><td>${h(r.reqNo)}</td><td>${h(r.subcat)}</td><td>${h(r.item)}</td><td class="n">${inr(r.qty)}</td><td>${c.vendorId ? h((vendor(c.vendorId) || {}).name) : `<span class="note">not sourced yet</span>`}</td><td class="n">${rate === "" ? `<span class="note">no price</span>` : inr(Math.round(rate * 100) / 100)}</td><td class="n">${reqGst(r)}%</td><td class="n">${inr(estValue(r))}</td><td><span class="tag ${r.status.replace(" ", "")}">${r.status}</span></td></tr>`; }).join("") || `<tr><td colspan="10" class="note">Nothing awaiting a PO.</td></tr>`}
+    <tr class="total"><td colspan="8">Awaiting PO, estimated value incl GST</td><td class="n">${inr(tot)}</td><td></td></tr></tbody></table>`;
+    }
     return `<h1>Requests · ${term ? "search" : mlabel(month)}</h1>
     <div class="bar">
       <label>For month ${sel("m", [...new Set([...months, month, ...monthOpts().slice(0, 14).map(o => o.v)])].sort().map(v => ({ v, l: mlabel(v) })), month, 'onchange="go(\'requests\',{m:this.value})"')}</label>
+      ${viewSel}
       ${sbox("requests", { m: month, s: q.s }, "Search PO or item")}
       <span class="note">${term ? `${rows.length} matching across all months` : `${active.length} active items · chosen net ₹${inr(sumNet)}`}</span>
       ${w ? `<button class="primary" onclick="editRequest(null,'${month}')">+ New request</button>` : ""}
@@ -148,7 +168,8 @@
   };
 
   window.setStatus = (id, s) => { const r = db.requests.find(r => r.id === id); r.status = s; save(`${r.reqNo} set ${s}`); route(); };
-  window.editRequest = (id, month) => {
+  window.raisePo = (id) => editRequest(id, null, true);
+  window.editRequest = (id, month, openPo) => {
     const r = id ? db.requests.find(r => r.id === id) : { status: "Active", forMonth: month, subcat: "", item: "", qty: 1, purpose: "", quotes: [{}], chosen: 0, why: "", poId: "", receivedOn: "", delivery: "", expectedOn: "", qtyRecd: "", hsn: "", gst: 5 };
     const qrow = (x, i) => `<tr><td>${i + 1}.</td><td>${sel("q_vendor", vendorOpts(), x.vendorId, "required")}</td><td>${inp("q_brand", x.brand, 'placeholder="Brand"')}</td><td>${inp("q_cat", x.catNo)}</td><td>${inp("q_list", x.list, 'type="number" step="any" required')}</td><td>${inp("q_disc", x.disc ?? 0, 'type="number" step="any" style="width:60px"')}</td><td style="text-align:center"><input type="radio" name="chosen" value="${i}" ${i === (r.chosen || 0) ? "checked" : ""}></td><td><button type="button" onclick="this.closest('tr').remove()" title="Remove">×</button></td></tr>`;
     modal(id ? `${r.reqNo} · ${r.item}` : "New request", `
@@ -175,8 +196,8 @@
         ${lab("Qty received", inp("qtyRecd", r.qtyRecd, 'type="number" step="any"' + ((r.recd || []).length ? ' readonly title="Recorded delivery by delivery on the Deliveries page"' : "")))}
         ${lab("Received on", inp("receivedOn", r.receivedOn, 'type="date"' + ((r.recd || []).length ? ' readonly title="Recorded delivery by delivery on the Deliveries page"' : "")))}
       </div>
-      <details><summary>Or raise a new PO for this item</summary><div class="grid">
-        ${lab("PO no", inp("newPoNo", "", 'placeholder="CBPL/PO/2026-27/007"'))}${lab("PO date", inp("newPoDate", today(), 'type="date"'))}${lab("Order value incl GST", inp("newPoValue", "", 'type="number" step="any"'))}
+      <details${openPo ? " open" : ""}><summary>Or raise a new PO for this item</summary><div class="grid">
+        ${lab("PO no", inp("newPoNo", openPo ? nextPoNo() : "", 'placeholder="CBPL/PO/2026-27/007"'))}${lab("PO date", inp("newPoDate", today(), 'type="date"'))}${lab("Order value incl GST", inp("newPoValue", openPo ? estValue(r) : "", 'type="number" step="any"'))}
         <span class="note" style="align-self:end">Vendor is taken from the chosen quotation.</span>
         ${[1, 2, 3].map(i => lab(`Tranche ${i}`, `<span class="row">${inp("t" + i + "_pct", "", 'type="number" step="any" placeholder="%" style="width:60px"')} by ${inp("t" + i + "_date", "", 'type="date"')}</span>`)).join("")}
       </div></details></fieldset>
