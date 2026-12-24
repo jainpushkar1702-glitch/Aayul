@@ -34,7 +34,7 @@
     const { data, error } = await sb.from("app_state").select("data,version").eq("id", 1).single();
     if (error) throw error;
     db = data.data; version = data.version;
-    db.scheduled = db.scheduled || []; db.audit = db.audit || []; db.credits = db.credits || []; db.inventory = db.inventory || [];
+    db.scheduled = db.scheduled || []; db.audit = db.audit || []; db.credits = db.credits || []; db.inventory = db.inventory || []; db.reimb = db.reimb || [];
   }
   async function save(what) {
     if (what) db.audit.unshift({ at: new Date().toISOString(), who: who(), what });
@@ -257,12 +257,12 @@
       (fd) => { if (!id) { r.id = nid(); db.paymentsIn.push(r); } Object.assign(r, { date: fd.get("date"), from: fd.get("from").trim(), amount: Number(fd.get("amount")), mode: fd.get("mode"), ref: fd.get("ref"), note: fd.get("note") }); save(`Receipt ₹${inr(r.amount)} from ${r.from}`); route(); });
   };
   window.editPayOut = (id) => {
-    const r = id ? db.paymentsOut.find(x => x.id === id) : { date: today(), paidTo: "", vendorId: "", amount: "", mode: "NEFT", ref: "", note: "", poId: "", category: "" };
-    modal(id ? "Edit payment" : "Paid out", `<div class="grid g2">${lab("Date", inp("date", r.date, 'type="date" required'))}${lab("Paid to (vendor, person, or anyone)", inp("paidTo", r.paidTo, 'required list="vendornames"'))}${lab("Amount", inp("amount", r.amount, 'type="number" step="any" required'))}${lab("Mode", inp("mode", r.mode))}${lab("Bank reference", inp("ref", r.ref))}${lab("Note", inp("note", r.note))}${lab("PO no (blank for salaries etc)", sel("poId", poOpts(), r.poId))}${lab("Broad category", sel("category", [{ v: "", l: "pick" }, ...db.categories.map(c => ({ v: c, l: c }))], r.category, "required"))}</div>
+    const r = id ? db.paymentsOut.find(x => x.id === id) : { date: today(), paidTo: "", vendorId: "", amount: "", mode: "NEFT", ref: "", note: "", poId: "", rmbId: "", category: "" };
+    modal(id ? "Edit payment" : "Paid out", `<div class="grid g2">${lab("Date", inp("date", r.date, 'type="date" required'))}${lab("Paid to (vendor, person, or anyone)", inp("paidTo", r.paidTo, 'required list="vendornames"'))}${lab("Amount", inp("amount", r.amount, 'type="number" step="any" required'))}${lab("Mode", inp("mode", r.mode))}${lab("Bank reference", inp("ref", r.ref))}${lab("Note", inp("note", r.note))}${lab("PO no (blank for salaries etc)", sel("poId", poOpts(), r.poId))}${lab("Reimbursement no", sel("rmbId", rmbOpts(), r.rmbId))}${lab("Broad category", sel("category", [{ v: "", l: "pick" }, ...db.categories.map(c => ({ v: c, l: c }))], r.category, "required"))}</div>
       <datalist id="vendornames">${db.vendors.map(v => `<option value="${h(v.name)}">`).join("")}</datalist>
       <p class="note">Salaries: one row per bank transfer, PO blank, category Salaries and training. Record the net amount that left the bank.</p>
       <div class="bar"><button class="primary">Save</button><button type="button" onclick="closeModal()">Cancel</button></div>`,
-      (fd) => { if (!id) { r.id = nid(); db.paymentsOut.push(r); } const v = db.vendors.find(v => v.name === fd.get("paidTo").trim()); Object.assign(r, { date: fd.get("date"), paidTo: fd.get("paidTo").trim(), vendorId: v ? v.id : "", amount: Number(fd.get("amount")), mode: fd.get("mode"), ref: fd.get("ref"), note: fd.get("note"), poId: fd.get("poId") ? Number(fd.get("poId")) : "", category: fd.get("category") }); save(`Payment ₹${inr(r.amount)} to ${r.paidTo}`); route(); });
+      (fd) => { if (!id) { r.id = nid(); db.paymentsOut.push(r); } const v = db.vendors.find(v => v.name === fd.get("paidTo").trim()); Object.assign(r, { date: fd.get("date"), paidTo: fd.get("paidTo").trim(), vendorId: v ? v.id : "", amount: Number(fd.get("amount")), mode: fd.get("mode"), ref: fd.get("ref"), note: fd.get("note"), poId: fd.get("poId") ? Number(fd.get("poId")) : "", rmbId: fd.get("rmbId") ? Number(fd.get("rmbId")) : "", category: fd.get("category") }); save(`Payment ₹${inr(r.amount)} to ${r.paidTo}`); route(); });
   };
   window.editPo = (id) => {
     const p = id ? db.pos.find(x => x.id === id) : { poNo: "", vendorId: "", date: today(), value: "", tranches: [] };
@@ -385,7 +385,7 @@
     const short2 = Math.max(0, due30 + schDue30 - cash);
     const w = canWrite();
     return `<h1>Due · payments coming up</h1>
-    <div class="kpis"><div class="kpi"><div class="l">Cash in hand today</div><div class="v">₹${inr(cash)}</div></div><div class="kpi"><div class="l">Due in next 30 days</div><div class="v">₹${inr(due30)}</div></div><div class="kpi"><div class="l">Due in next 7 days</div><div class="v">₹${inr(due7)}</div></div><div class="kpi"><div class="l">Salaries and other scheduled, 30 days</div><div class="v">₹${inr(schDue30)}</div></div><div class="kpi"><div class="l">New procurement awaiting PO</div><div class="v">₹${inr(awaitPo)}</div></div></div>
+    <div class="kpis"><div class="kpi"><div class="l">Cash in hand today</div><div class="v">₹${inr(cash)}</div></div><div class="kpi"><div class="l">Due in next 30 days</div><div class="v">₹${inr(due30)}</div></div><div class="kpi"><div class="l">Due in next 7 days</div><div class="v">₹${inr(due7)}</div></div><div class="kpi"><div class="l">Salaries and other scheduled, 30 days</div><div class="v">₹${inr(schDue30)}</div></div><div class="kpi"><div class="l">New procurement awaiting PO</div><div class="v">₹${inr(awaitPo)}</div></div><div class="kpi"><div class="l">Reimbursements due</div><div class="v">₹${inr(rmbOutstanding())}</div></div></div>
     <h2>Salaries and other scheduled payments ${w ? '<button onclick="editSched(null)">+ Add</button>' : ""}</h2>
     <div class="card"><table><thead><tr><th></th><th>Due date</th><th>Payee</th><th>Category</th><th>Note</th><th class="n">Amount</th></tr></thead><tbody>
     ${sch.length ? "" : '<tr><td colspan="6" class="note">Nothing scheduled</td></tr>'}
@@ -436,6 +436,7 @@
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(db.credits.filter(c => inRange(c.date)).map(c => ({ Date: c.date, Vendor: (vendor(c.vendorId) || {}).name, "Against PO": (po(c.poId) || {}).poNo, "Paid on this PO": paidOnPo(c.poId), "Kept by vendor": c.kept, Credit: paidOnPo(c.poId) - Number(c.kept || 0), Reason: c.reason, Status: c.status, "Adjusted against": (po(c.adjPoId) || {}).poNo || "", "Adjusted on": c.adjOn }))), "Vendor credits");
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet((db.docs || []).map(d => ({ Kind: (DOC_KINDS[d.kind] || {}).label || d.kind, "PO no": d.po ? (po(d.po) || {}).poNo || "" : "", "Req no": d.req ? (db.requests.find(r => r.id === d.req) || {}).reqNo || "" : "", File: d.name, "Size KB": Math.round(d.size / 1024), "Uploaded by": d.by, "Uploaded on": (d.at || "").slice(0, 10) }))), "Documents");
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(invRows().map(x => ({ "Entry date": x.date, "PO no": x.poNo, "Req no": x.reqNo, Item: x.item, Brand: x.brand, Vendor: x.vendor, "Qty in": x.qtyIn, Unit: x.unit, Used: x.used, Left: x.left, Status: x.status, "Stored at": x.location, "Last used": x.lastUsed, Note: x.note }))), "Inventory");
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(db.reimb.map(x => ({ "Rmb no": x.rmbNo, Date: x.date, "Paid by": x.person, "What it was for": x.purpose, Category: x.category, Amount: Number(x.amount || 0), Paid: paidOnRmb(x.id), Balance: rmbBal(x), Status: rmbStat(x), Note: x.note }))), "Reimbursements");
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(dueRows().filter(r => !r.date || inRange(r.date)).map(r => ({ "Due date": r.date, "PO no": r.po.poNo, Vendor: (vendor(r.po.vendorId) || {}).name, Tranche: `${r.seq} of ${r.po.tranches.length}`, "%": r.pct, "Order value incl GST": poValue(r.po), "Tranche amount": r.amt, "Already paid on it": r.covered, "Still to pay": r.open }))), "Due");
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet((db.scheduled || []).filter(x => inRange(x.date)).map(x => ({ "Due date": x.date, Payee: x.payee, Amount: x.amount, "Broad category": x.category, Note: x.note, Status: openScheduled().some(o => o.id === x.id) ? "Unpaid" : "Paid" }))), "Scheduled");
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(cashRows(from, to)), "Cash Flow");
@@ -486,7 +487,7 @@
     alert(error ? "Could not set password: " + error.message : `Password set for ${username}.`);
   };
   // ---------- router
-  const NAV = [["requests", "Requests"], ["payments", "Payments"], ["due", "Due"], ["deliveries", "Deliveries"], ["inventory", "Inventory"], ["docs", "Documents"], ["vendors", "Vendors"], ["cashflow", "Cash Flow"], ["reports", "Reports"], ["access", "Access"]];
+  const NAV = [["requests", "Requests"], ["payments", "Payments"], ["due", "Due"], ["reimbursements", "Reimbursements"], ["deliveries", "Deliveries"], ["inventory", "Inventory"], ["docs", "Documents"], ["vendors", "Vendors"], ["cashflow", "Cash Flow"], ["reports", "Reports"], ["access", "Access"]];
   window.go = (page, q = {}) => { const hsh = page + (Object.keys(q).length ? "?" + new URLSearchParams(q) : ""); if (location.hash.slice(1) === hsh) route(); else location.hash = hsh; };
   function route() {
     if (!db) return;
@@ -700,6 +701,45 @@
     <div class="kpis"><div class="kpi"><div class="l">Items in stock</div><div class="v">${all.length - fin.length}</div></div><div class="kpi${fin.length ? " warn" : ""}"><div class="l">Finished, to reorder</div><div class="v">${fin.length}</div></div><div class="kpi"><div class="l">Added by hand</div><div class="v">${(db.inventory || []).length}</div></div></div>
     <table><thead><tr><th></th><th>Entry date</th><th>PO no</th><th>Item</th><th>Vendor</th><th class="n">Qty in</th><th class="n">Used</th><th class="n">Left</th><th>Status</th><th>Stored at</th><th>Usage</th><th>Note</th></tr></thead>
     <tbody>${rows.map(row).join("") || '<tr><td colspan="12" class="note">Nothing in stock yet. Items appear here once a delivery is recorded on the Deliveries page, or add one by hand.</td></tr>'}</tbody></table>`;
+  };
+
+  /* ---------- REIMBURSEMENTS ---------- */
+  const reimbOf = (id) => db.reimb.find(x => x.id === Number(id));
+  const rmbOpts = () => [{ v: "", l: "none" }, ...db.reimb.map(x => ({ v: x.id, l: `${x.rmbNo} · ${x.person}` }))];
+  const paidOnRmb = (id) => db.paymentsOut.filter(x => x.rmbId === id).reduce((s, x) => s + Number(x.amount), 0);
+  const rmbBal = (x) => Math.round((Number(x.amount || 0) - paidOnRmb(x.id)) * 100) / 100;
+  const rmbOutstanding = () => Math.round(db.reimb.reduce((s, x) => s + Math.max(0, rmbBal(x)), 0) * 100) / 100;
+  const rmbStat = (x) => { const q = paidOnRmb(x.id), a = Number(x.amount || 0); return q <= 0 ? "Open" : q + 0.5 >= a ? "Settled" : "Part paid"; };
+  const fyLabel = () => { const d = new Date(today() + "T00:00:00"); const y = d.getFullYear(); const a = d.getMonth() >= 3 ? y : y - 1; return `${a}-${String((a + 1) % 100).padStart(2, "0")}`; };
+  const nextRmbNo = () => `RMB/${fyLabel()}/${String(db.reimb.reduce((m, x) => Math.max(m, Number(String(x.rmbNo || "").split("/").pop()) || 0), 0) + 1).padStart(3, "0")}`;
+
+  window.editReimb = (id) => {
+    if (!canWrite()) return;
+    const x = id ? reimbOf(id) : { rmbNo: nextRmbNo(), date: today(), person: "", purpose: "", amount: "", category: "Reimbursements", note: "" };
+    modal(id ? "Edit " + x.rmbNo : "New reimbursement", `<div class="grid g2">
+      ${lab("Reimbursement no", inp("rmbNo", x.rmbNo, "required"))}${lab("Date of expense", inp("date", x.date, 'type="date" required'))}
+      ${lab("Paid by", inp("person", x.person, 'required placeholder="Who spent the money"'))}${lab("Amount", inp("amount", x.amount, 'type="number" step="any" required'))}
+      ${lab("What it was for", inp("purpose", x.purpose, 'required placeholder="Conference fee, travel, courier"'), "w2")}
+      ${lab("Broad category", sel("category", [{ v: "", l: "pick" }, ...db.categories.map(c => ({ v: c, l: c }))], x.category, "required"))}${lab("Note", inp("note", x.note))}</div>
+      <div class="bar"><button class="primary">Save</button>${id ? `<button type="button" onclick="delReimb(${id})">Delete</button>` : ""}<button type="button" onclick="closeModal()">Cancel</button></div>`,
+      (fd) => { if (!id) { x.id = nid(); db.reimb.push(x); } Object.assign(x, { rmbNo: fd.get("rmbNo").trim(), date: fd.get("date"), person: fd.get("person").trim(), amount: Number(fd.get("amount")), purpose: fd.get("purpose").trim(), category: fd.get("category"), note: fd.get("note").trim() }); save(`Reimbursement ${x.rmbNo} ${id ? "edited" : "added"} for ${x.person}`); route(); });
+  };
+  window.delReimb = async (id) => { if (!canWrite() || !confirm("Remove this reimbursement? Payments already recorded against it stay.")) return; const x = reimbOf(id); db.reimb = db.reimb.filter(y => y.id !== id); close(); await save(`Removed reimbursement ${x ? x.rmbNo : ""}`); route(); };
+
+  pages.reimbursements = (q = {}) => {
+    const w = canWrite();
+    const term = (q.s || "").trim().toLowerCase();
+    const rows = db.reimb.filter(x => !term || hits(term, x.rmbNo, x.person, x.purpose, x.category, x.note, rmbStat(x))).sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
+    const r2 = (v) => Math.round(v * 100) / 100;
+    const claimed = r2(rows.reduce((s, x) => s + Number(x.amount || 0), 0));
+    const paid = r2(rows.reduce((s, x) => s + paidOnRmb(x.id), 0));
+    const out = r2(rows.reduce((s, x) => s + Math.max(0, rmbBal(x)), 0));
+    return `<h1>Reimbursements</h1>
+    <div class="bar">${sbox("reimbursements", q, "Search person, purpose or number")}${term ? `<span class="note">${rows.length} matching</span>` : ""}${w ? '<button class="primary" onclick="editReimb(null)">+ Add reimbursement</button>' : ""}</div>
+    <div class="kpis"><div class="kpi"><div class="l">Total claimed</div><div class="v">₹${inr(claimed)}</div></div><div class="kpi"><div class="l">Paid back</div><div class="v">₹${inr(paid)}</div></div><div class="kpi${out ? " warn" : ""}"><div class="l">Outstanding</div><div class="v">₹${inr(out)}</div></div></div>
+    <table><thead><tr><th></th><th>Rmb no</th><th>Date</th><th>Paid by</th><th>What it was for</th><th>Category</th><th class="n">Amount</th><th class="n">Paid</th><th class="n">Balance</th><th>Status</th><th>Note</th></tr></thead>
+    <tbody>${rows.map(x => `<tr><td class="actions">${w ? `<button onclick="editReimb(${x.id})">Edit</button>` : ""}</td><td>${h(x.rmbNo)}</td><td>${dmy(x.date)}</td><td>${h(x.person)}</td><td>${h(x.purpose)}</td><td>${h(x.category)}</td><td class="n">${inr(x.amount)}</td><td class="n">${inr(paidOnRmb(x.id))}</td><td class="n"><b>${inr(rmbBal(x))}</b></td><td><span class="tag ${rmbStat(x).replace(" ", "")}">${rmbStat(x)}</span></td><td>${h(x.note)}</td></tr>`).join("") || `<tr><td colspan="11" class="note">No reimbursements recorded.</td></tr>`}
+    <tr class="total"><td colspan="6">Total</td><td class="n">${inr(claimed)}</td><td class="n">${inr(paid)}</td><td class="n">${inr(out)}</td><td colspan="2"></td></tr></tbody></table>`;
   };
 
   /* ---------- LETTERHEAD ----------
